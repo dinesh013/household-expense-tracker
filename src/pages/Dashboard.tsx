@@ -11,6 +11,7 @@ import { rpc } from '../lib/api';
 import { categoryColour, EmptyState, Icon, MonthSwitcher, Spinner, StatusBadge, initials } from '../components/ui';
 import { BarChart, CategoryDonut, TransferLine, type Bar, type Slice } from '../components/charts';
 import { AiInsightCard } from '../components/AiInsightCard';
+import { PersonAnalysis } from '../components/PersonAnalysis';
 import { supabase } from '../lib/supabase';
 
 /** What the expense list is narrowed to. Charts and cards set these by tapping. */
@@ -34,8 +35,22 @@ export default function Dashboard() {
   useEffect(() => {
     if (hasUnknownPeople(members, expenses)) revalidate();
   }, [members, expenses, revalidate]);
-  // A new month starts unfiltered.
-  useEffect(() => { setFilters(NO_FILTERS); }, [ym.year, ym.month]);
+  // A new month starts unfiltered, except the chosen person (so you can follow one person month to month).
+  useEffect(() => { setFilters((f) => ({ ...NO_FILTERS, person: f.person })); }, [ym.year, ym.month]);
+
+  // Tapping anywhere except a chart mark, a person card, the By person card or the list clears the selection
+  // (the search text stays). Controls that select carry data-keeps-filter.
+  const selecting = Boolean(filters.person || filters.category || filters.day);
+  useEffect(() => {
+    if (!selecting) return;
+    const onClick = (e: MouseEvent) => {
+      const t = e.target as Element | null;
+      if (t?.closest?.('[data-keeps-filter]')) return;
+      setFilters((f) => ({ ...NO_FILTERS, q: f.q }));
+    };
+    document.addEventListener('click', onClick);
+    return () => document.removeEventListener('click', onClick);
+  }, [selecting]);
 
   const set = (patch: Partial<Filters>) => setFilters((f) => ({ ...f, ...patch }));
   const showList = () => listRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -56,6 +71,10 @@ export default function Dashboard() {
         <>
           <SummaryCards summary={summary} person={filters.person} onPerson={(id) => set({ person: toggle(filters.person, id) })} />
           <SettlementCard summary={summary} ymKey={monthKey(ym)} />
+          {summary.people.length > 0 && (
+            <PersonAnalysis ym={ym} summary={summary} expenses={expenses} person={filters.person} startMonth={startMonth}
+              onPerson={(id) => set({ person: toggle(filters.person, id) })} />
+          )}
           {expenses.length > 0 && (
             <BreakdownCard expenses={expenses} filters={filters} onCategory={(id) => set({ category: toggle(filters.category, id) })} onShow={showList} />
           )}
@@ -115,7 +134,8 @@ function SummaryCards({ summary, person, onPerson }: { summary: MonthSummary; pe
         </div>
       </div>
       {people.map((p) => (
-        <button key={p.user_id} type="button" className={`card stat stat-btn${person === p.user_id ? ' on' : ''}`} aria-pressed={person === p.user_id}
+        <button key={p.user_id} type="button" data-keeps-filter className={`card stat stat-btn${person === p.user_id ? ' on' : ''}`} aria-pressed={person === p.user_id}
+          aria-label={`${p.display_name}: paid ${formatPaise(p.paid_paise)}, share ${formatPaise(p.share_paise)}. ${person === p.user_id ? 'Showing only what they paid; tap to show everyone' : 'Tap to see only what they paid'}`}
           onClick={() => onPerson(p.user_id)} title={person === p.user_id ? 'Showing what they paid. Tap to show everyone.' : 'Tap to see only what they paid'}>
           <div className="stat-label truncate">{p.display_name}{!p.is_participant && ' (not in split)'}</div>
           <div className="stat-value num">{formatPaise(p.paid_paise)}</div>
@@ -160,7 +180,7 @@ function SettlementCard({ summary, ymKey }: { summary: MonthSummary; ymKey: stri
 /** "Showing … below ↓" with a jump to the list, under a chart that has set a filter. */
 function ShowBelow({ text, onShow, onClear }: { text: string; onShow: () => void; onClear: () => void }) {
   return (
-    <div className="row wrap filter-note">
+    <div className="row wrap filter-note" data-keeps-filter>
       <button type="button" className="btn ghost sm" onClick={onShow}>{text} ↓</button>
       <button type="button" className="btn ghost sm" onClick={onClear}>Show all</button>
     </div>
@@ -323,7 +343,7 @@ const ExpenseList = ({ ref, expenses, filters, onFilters, monthName, isCurrent, 
   const today = istToday();
   const filtering = person || category || day || q.trim();
   return (
-    <section aria-labelledby="exp-h" className="stack list-anchor" ref={ref}>
+    <section aria-labelledby="exp-h" className="stack list-anchor" ref={ref} data-keeps-filter>
       <div className="row"><h2 id="exp-h">Expenses</h2><span className="badge">{filtered.length}</span></div>
       <div className="filters">
         <label className="sr-only" htmlFor="f-q">Search descriptions</label>

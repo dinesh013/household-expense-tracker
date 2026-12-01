@@ -41,7 +41,7 @@ export function CategoryDonut({ slices, selected, onSelect }: { slices: Slice[];
             <circle key={s.id} cx="70" cy="70" r={r} fill="none" stroke={s.colour} strokeWidth={s.id === selected ? 22 : 18}
               strokeDasharray={`${Math.max(len - gap, 0.5)} ${c}`} strokeDashoffset={-offset}
               opacity={selected && s.id !== selected ? 0.3 : 1}
-              transform="rotate(-90 70 70)" style={{ cursor: onSelect ? 'pointer' : undefined }}
+              transform="rotate(-90 70 70)" style={{ cursor: onSelect ? 'pointer' : undefined }} data-keeps-filter
               onClick={onSelect && (() => onSelect(s.id))} />
           );
           offset += len;
@@ -78,7 +78,7 @@ export function CategoryDonut({ slices, selected, onSelect }: { slices: Slice[];
           return (
             <li key={s.id} className={selected && s.id !== selected ? 'dim' : ''}>
               {onSelect ? (
-                <button type="button" className="legend-btn" aria-pressed={s.id === selected} onClick={() => onSelect(s.id)}
+                <button type="button" className="legend-btn" data-keeps-filter aria-pressed={s.id === selected} onClick={() => onSelect(s.id)}
                   aria-label={`${s.label}: ${formatPaise(s.paise)}${b ? `, ${b.label}` : ''}. ${s.id === selected ? 'Showing only this category; tap to show all' : 'Tap to show only this category'}`}>
                   {body}
                 </button>
@@ -116,7 +116,7 @@ export function BarChart({ bars, selected, onSelect, label, height = 120, cap }:
     <div className="bars" role="group" aria-label={label}>
       <div className="bars-plot" style={{ height }}>
         {bars.map((b) => (
-          <button key={b.key} type="button" className={`bar${b.key === selected ? ' on' : ''}${selected && b.key !== selected ? ' dim' : ''}${b.paise > max ? ' clipped' : ''}`}
+          <button key={b.key} type="button" data-keeps-filter className={`bar${b.key === selected ? ' on' : ''}${selected && b.key !== selected ? ' dim' : ''}${b.paise > max ? ' clipped' : ''}`}
             disabled={b.disabled} aria-pressed={b.key === selected} title={`${b.title}: ${formatPaise(b.paise)}`}
             aria-label={`${b.title}: ${formatPaise(b.paise)}`} onClick={() => onSelect(b.key)}>
             <span className="bar-fill" style={{ height: b.paise > 0 ? `max(3px, ${Math.min(1, b.paise / max) * 100}%)` : 0 }} />

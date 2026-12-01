@@ -28,7 +28,9 @@ Supabase (anon key + RLS). There is no app server. Business rules live in Postgr
   ExpenseForm (edit/history, split editor for the Owner), Settlement, `settings/Activity` (audit log, pages by `seq`; helpers in `lib/activity.ts`), Login (password only, no email features),
   Welcome (join via stored/pasted invite link, or create household), Join (`/join/:token`), `settings/` (Access, Categories, Activity, Profile).
 - `src/lib/split.ts` (split draft/validation/description) + `components/SplitEditor.tsx`; `components/charts.tsx`
-  (tappable donut with budget bars, `BarChart` with `cap` for one outlier day). Dashboard filters live in `Dashboard`.
+  (tappable donut with budget bars, `BarChart` with `cap` for one outlier day). Dashboard filters live in `Dashboard`;
+  a document click outside `[data-keeps-filter]` clears them. Hover styles sit in `@media (hover: hover)` (sticky on touch).
+  `components/PersonAnalysis.tsx` + `lib/personStats.ts` (per-person share by category, mirrors the settlement maths).
 - `src/lib/invite.ts`: invite token parsing + localStorage hand-off from `/join/:token` through sign-up.
 - `tests/sql.test.mjs`: scenario tests on PGlite with `tests/supabase_stub.sql` (fake `auth` schema/roles).
 - `tests/fake-supabase.mjs`: dev-only fake Supabase (auth + PostgREST subset) over PGlite with seed data.
@@ -64,13 +66,14 @@ Supabase (anon key + RLS). There is no app server. Business rules live in Postgr
 - (2026-11-30) Uneven split by % or ₹ per expense; equal stays the default. App starts October 2026 (nothing before).
   "Add another expense" rows start fresh (Groceries, today, signed-in payer). Dashboard: tap-to-filter, daily chart,
   6-month trend, Owner-set category budgets.
+- (2026-12-01) By person analysis; tap a selection again or anywhere outside the charts to clear it.
 - (2026-11-20) AI Insight: anyone in the household, 5/day/household. The user chose **no paid API for now**: the
   function is built but needs `ANTHROPIC_API_KEY` + deploy (README "AI Insight"); until then the card says it's off.
   Locality is fixed to Velachery, Chennai (`LOCALITY` in insight.ts). Model `claude-opus-5-5`, effort low,
   web search max 3, server-side fallback "default".
 
 ## Status (2026-11-18)
-- Verified offline: 52 SQL scenario tests, 43 unit tests, build, and a browser walkthrough on the fake backend
+- Verified offline: 52 SQL scenario tests, 45 unit tests, build, and a browser walkthrough on the fake backend
   (link sign-up → join, reused link refused, link creation, mark paid → reopen → edit → re-close with carried mark).
 
 ## Status (2026-11-19): live
