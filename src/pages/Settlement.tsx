@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useApp } from '../lib/session';
-import { useMonthData, useSelectedMonth } from '../lib/useMonth';
+import { useMonthData, useSelectedMonth, useStartMonth } from '../lib/useMonth';
 import { errorText, rpc } from '../lib/api';
 import { dateTimeLabel, formatPaise, istToday, monthLabel, monthRange, shortDate } from '../lib/format';
 import type { MonthSummary, Payment } from '../lib/types';
@@ -11,6 +11,7 @@ import { TransferLine } from '../components/charts';
 export default function Settlement() {
   const { household, isOwner, nameOf, revalidate } = useApp();
   const ym = useSelectedMonth();
+  const startMonth = useStartMonth();
   const { summary, loading, error, reload } = useMonthData(household!.id, ym, false);
   const toast = useToast();
   const [busy, setBusy] = useState(false);
@@ -38,7 +39,7 @@ export default function Settlement() {
 
   return (
     <>
-      <MonthSwitcher value={ym} basePath="/settlement" badge={summary && <StatusBadge status={summary.status} isCurrent={summary.is_current} />} />
+      <MonthSwitcher value={ym} basePath="/settlement" min={startMonth} badge={summary && <StatusBadge status={summary.status} isCurrent={summary.is_current} />} />
       {(error || actionError) && <div className="alert error" role="alert">{error ?? actionError}</div>}
       {loading || !summary ? <Spinner /> : (
         <>

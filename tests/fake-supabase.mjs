@@ -55,6 +55,8 @@ async function seed() {
   for (const e of ['arun@example.com', 'priya@example.com', 'vik@example.com', 'newbie@example.com']) passwords.set(e, SEED_PASSWORD);
 
   const hid = await asUser(arun, async () => (await db.query("select public.create_household('Flat 4B') as id")).rows[0].id);
+  // Like the real household (started October 2026): records begin two months back, so last month has data.
+  await db.query("update public.households set start_month = (date_trunc('month', now()) - interval '2 months')::date where id = $1", [hid]);
   for (const [u, role] of [[priya, 'member'], [vik, 'viewer']]) {
     const token = await asUser(arun, async () => (await db.query('select public.create_invite($1, $2, $3) as t', [hid, role, u.email])).rows[0].t);
     await asUser(u, () => db.query('select public.accept_invite($1)', [token]));
@@ -77,6 +79,12 @@ async function seed() {
   await add(arun, 17000, 'Rent', 'Rent', `${prev}-01`);
   await add(priya, 5200, 'Monthly groceries', 'Groceries', `${prev}-12`);
   await add(priya, 1500, 'Plumber', 'Maintenance & Repairs', `${prev}-20`);
+  // A budget and an uneven split to look at.
+  await asUser(arun, () => db.query("update public.categories set monthly_budget = 2000 where household_id = $1 and name = 'Groceries'", [hid]));
+  await asUser(arun, () => db.query(
+    `insert into public.expenses (household_id, amount, description, category_id, expense_date, paid_by, split)
+     values ($1, 900, 'Priya''s weekend trip snacks', $2, $3, $4, $5)`,
+    [hid, cats['Dining & Takeaway'], day(12), arun.id, JSON.stringify({ mode: 'percent', shares: { [arun.id]: 30, [priya.id]: 70 } })]));
   // Only the Owner edits; a Member asks for changes.
   await asUser(arun, () => db.query("update public.expenses set amount = 2450.50, note = 'Includes fruit' where description = 'Big basket order'"));
   await asUser(priya, () => db.query(

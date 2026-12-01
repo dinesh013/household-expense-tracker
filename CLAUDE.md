@@ -15,6 +15,9 @@ Supabase (anon key + RLS). There is no app server. Business rules live in Postgr
   - `0007` expense update/delete Owner-only (RLS); `change_requests` + `request_expense_change`, `cancel_change_request`,
     `decide_change_request` (approve applies the edit/delete as the Owner; reject needs a reason).
   - `0008` `ai_insights` + `claim_ai_insight` / `complete_ai_insight` (5 a day per household, IST).
+  - `0009` `expenses.split` (`normalise_split` in `expenses_guard` → stores exact `paise`; `compute_settlement` = equal pool
+    + split shares, adds `equal_split_paise`), `households.start_month` (existing = 2026-10-01; guard + `close_month`
+    refuse earlier), `categories.monthly_budget`, `month_totals()`. Ends with a SELECT counting expenses before the start.
 - `supabase/functions/ai-insight/`: Edge Function (Deno). `index.ts` = IO; `insight.ts` = pure logic (prompt, tool schema,
   validation, pause_turn loop) shared with `tests/insight.test.ts` and the fake server. Typechecked via
   `tsconfig.functions.json` (`@anthropic-ai/sdk` is a devDependency for types; Deno resolves via `deno.json`).
@@ -22,8 +25,10 @@ Supabase (anon key + RLS). There is no app server. Business rules live in Postgr
   (month from `?m=YYYY-MM` + summary/expenses), `format.ts` (₹ en-IN formatting, amount parsing, client
   validation, IST dates), `api.ts` (`must`/`rpc` + friendly errors), `types.ts`.
 - `src/pages/`: Dashboard, AddExpenses (`/expenses/new`, one or several rows in one insert; helpers in `lib/expenseRows.ts`),
-  ExpenseForm (edit/history), Settlement, `settings/Activity` (audit log, pages by `seq`; helpers in `lib/activity.ts`), Login (password only, no email features),
+  ExpenseForm (edit/history, split editor for the Owner), Settlement, `settings/Activity` (audit log, pages by `seq`; helpers in `lib/activity.ts`), Login (password only, no email features),
   Welcome (join via stored/pasted invite link, or create household), Join (`/join/:token`), `settings/` (Access, Categories, Activity, Profile).
+- `src/lib/split.ts` (split draft/validation/description) + `components/SplitEditor.tsx`; `components/charts.tsx`
+  (tappable donut with budget bars, `BarChart` with `cap` for one outlier day). Dashboard filters live in `Dashboard`.
 - `src/lib/invite.ts`: invite token parsing + localStorage hand-off from `/join/:token` through sign-up.
 - `tests/sql.test.mjs`: scenario tests on PGlite with `tests/supabase_stub.sql` (fake `auth` schema/roles).
 - `tests/fake-supabase.mjs`: dev-only fake Supabase (auth + PostgREST subset) over PGlite with seed data.
@@ -56,19 +61,22 @@ Supabase (anon key + RLS). There is no app server. Business rules live in Postgr
   Settings → Activity, readable by everyone in the household (Viewers too).
 - (2026-11-20) Members can add but not edit/delete expenses; they raise change requests. Owner approve = applied
   automatically; reject needs a reason.
+- (2026-11-30) Uneven split by % or ₹ per expense; equal stays the default. App starts October 2026 (nothing before).
+  "Add another expense" rows start fresh (Groceries, today, signed-in payer). Dashboard: tap-to-filter, daily chart,
+  6-month trend, Owner-set category budgets.
 - (2026-11-20) AI Insight: anyone in the household, 5/day/household. The user chose **no paid API for now**: the
   function is built but needs `ANTHROPIC_API_KEY` + deploy (README "AI Insight"); until then the card says it's off.
   Locality is fixed to Velachery, Chennai (`LOCALITY` in insight.ts). Model `claude-opus-5-5`, effort low,
   web search max 3, server-side fallback "default".
 
 ## Status (2026-11-18)
-- Verified offline: 46 SQL scenario tests, 37 unit tests, build, and a browser walkthrough on the fake backend
+- Verified offline: 52 SQL scenario tests, 43 unit tests, build, and a browser walkthrough on the fake backend
   (link sign-up → join, reused link refused, link creation, mark paid → reopen → edit → re-close with carried mark).
 
 ## Status (2026-11-19): live
 - Running on a real Supabase project, hosted on Vercel. Vercel auto-deploys every push to `main`
   (GitHub `dinesh013/household-expense-tracker`). Env vars `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` are set in Vercel.
-- The migrations are applied to the real project: **never edit `0001`–`0005`** (0005 applied 2026-11-19). `0006` applied 2026-11-19. `0007` + `0008` must be run in the SQL Editor before their frontend is pushed. Schema changes go in a new
+- The migrations are applied to the real project: **never edit `0001`–`0005`** (0005 applied 2026-11-19). `0006` applied 2026-11-19. `0007` + `0008` applied 2026-11-20. `0009` must be run in the SQL Editor before its frontend is pushed. Schema changes go in a new
   migration file, run in the Supabase SQL Editor **before** pushing frontend code that depends on it.
 - Vercel Hobby only deploys commits whose author email it can match to `dinesh013`. If a deploy shows
   "Blocked", check the commit email (`git log -1 --format=%ae`) is linked to that GitHub account.

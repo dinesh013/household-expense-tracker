@@ -1,5 +1,6 @@
 import { formatRupees, shortDate, TZ } from './format';
-import type { ActivityEntry } from './types';
+import { describeSplit } from './split';
+import type { ActivityEntry, StoredSplit } from './types';
 
 /** Entries fetched per page of the activity log. */
 export const ACTIVITY_PAGE = 30;
@@ -9,7 +10,7 @@ export type ActivityKind = '' | 'created' | 'updated' | 'deleted';
 export const ACTION_VERB: Record<ActivityEntry['action'], string> = { created: 'added', updated: 'edited', deleted: 'deleted' };
 
 export const FIELD_LABEL: Record<string, string> = {
-  amount: 'amount', description: 'description', category_id: 'category', expense_date: 'date', paid_by: 'paid by', note: 'note',
+  amount: 'amount', description: 'description', category_id: 'category', expense_date: 'date', paid_by: 'paid by', note: 'note', split: 'split',
 };
 
 /** Field order used when listing what an edit changed. */
@@ -22,6 +23,10 @@ export interface Lookup {
 
 /** A logged value in words: ₹ for amounts, names for people and categories, "—" for empty. */
 export function formatValue(field: string, v: unknown, look: Lookup): string {
+  if (field === 'split') {
+    const d = describeSplit(v as StoredSplit | null, look.nameOf);
+    return d === 'Equally' ? 'equally' : d;
+  }
   if (v === null || v === undefined || v === '') return '—';
   if (field === 'amount') return formatRupees(v as number | string);
   if (field === 'category_id') return look.categoryName(String(v)) ?? 'a removed category';

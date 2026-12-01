@@ -4,7 +4,9 @@ import { supabase } from '../lib/supabase';
 import { errorText, must } from '../lib/api';
 import { activePayers, useApp } from '../lib/session';
 import { compareMonths, currentMonth, formatPaise, istToday, monthKey, type ExpenseInput } from '../lib/format';
-import { blankRow, LAST_CATEGORY_KEY, MAX_ROWS, rowAfter, rowsTotalPaise, validateRows, type Row, type RowErrors } from '../lib/expenseRows';
+import { blankRow, freshDefaults, MAX_ROWS, rowsTotalPaise, validateRows, type Row, type RowErrors } from '../lib/expenseRows';
+import type { SplitDraft } from '../lib/split';
+import { SplitEditor } from '../components/SplitEditor';
 import { Icon, useToast } from '../components/ui';
 
 /** Add one expense, or several in one save (e.g. a whole shopping trip). Owner and Members only. */
@@ -16,16 +18,13 @@ export default function AddExpenses() {
   const today = istToday();
 
   const payers = activePayers(members);
-  const selfIsPayer = payers.some((m) => m.user_id === profile?.id);
   const dateParam = params.get('date') ?? '';
-  const initialDate = /^\d{4}-\d{2}-\d{2}$/.test(dateParam) && dateParam <= today ? dateParam : today;
-  const lastCat = localStorage.getItem(LAST_CATEGORY_KEY);
+  const start = household?.start_month ?? '';
+  const initialDate = /^\d{4}-\d{2}-\d{2}$/.test(dateParam) && dateParam <= today && dateParam >= start ? dateParam : today;
+  // Every new row starts fresh: Groceries, today, paid by whoever is signed in.
+  const fresh = () => freshDefaults(categories, today, profile?.id, payers.map((m) => m.user_id));
 
-  const [rows, setRows] = useState<Row[]>(() => [blankRow({
-    categoryId: categories.find((c) => c.id === lastCat)?.id ?? categories[0]?.id ?? '',
-    date: initialDate,
-    paidBy: selfIsPayer ? profile!.id : payers[0]?.user_id ?? '',
-  })]);
+  const [rows, setRows] = useState<Row[]>(() => [blankRow({ ...fresh(), date: initialDate })]);
   const [errors, setErrors] = useState<RowErrors[]>([{}]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -52,12 +51,16 @@ export default function AddExpenses() {
 
   const update = (i: number, k: keyof ExpenseInput, v: string) => {
     setRows((rs) => rs.map((r, j) => (j === i ? { ...r, [k]: v } : r)));
-    setErrors((es) => es.map((e, j) => (j === i ? { ...e, [k]: undefined } : e)));
+    setErrors((es) => es.map((e, j) => (j === i ? { ...e, [k]: undefined, ...(k === 'amount' ? { split: undefined } : {}) } : e)));
+  };
+  const updateSplit = (i: number, split: SplitDraft) => {
+    setRows((rs) => rs.map((r, j) => (j === i ? { ...r, split } : r)));
+    setErrors((es) => es.map((e, j) => (j === i ? { ...e, split: undefined } : e)));
   };
 
   function addRow() {
     if (rows.length >= MAX_ROWS) return;
-    const next = rowAfter(rows[rows.length - 1]);
+    const next = blankRow(fresh());
     focusKey.current = next.key;
     setRows((rs) => [...rs, next]);
     setErrors((es) => [...es, {}]);
@@ -71,21 +74,21 @@ export default function AddExpenses() {
   async function submit(e: FormEvent) {
     e.preventDefault();
     setError(null);
-    const v = validateRows(rows, today);
+    const v = validateRows(rows, today, start);
     setErrors(v.errors);
     if (!v.ok) {
       setError(v.error);
       // On a long list the message is off-screen: take the person to the first field to fix.
       const i = v.errors.findIndex((e) => Object.keys(e).length > 0);
-      const field = i >= 0 ? (Object.keys(v.errors[i])[0] as keyof ExpenseInput) : null;
-      if (field) document.getElementById(`${field}-${rows[i].key}`)?.focus();
+      const field = i >= 0 ? Object.keys(v.errors[i])[0] : null;
+      const el = field && document.getElementById(`${field}-${rows[i].key}`);
+      if (el) (el.matches('fieldset') ? el.querySelector<HTMLElement>('input, button') : el)?.focus();
       return;
     }
     setBusy(true);
     try {
       // One request: the database saves every row or none of them.
       await must(supabase.from('expenses').insert(v.values.map((x) => ({ ...x, household_id: household!.id }))));
-      localStorage.setItem(LAST_CATEGORY_KEY, v.values[v.values.length - 1].category_id);
       toast(v.values.length === 1 ? 'Expense added' : `${v.values.length} expenses added`);
       navigate(backTo);
     } catch (err) {
@@ -114,7 +117,7 @@ export default function AddExpenses() {
           {rows.map((r, i) => (
             <RowCard key={r.key} row={r} index={i} many={many} errors={errors[i] ?? {}} today={today}
               payers={payers.map((m) => ({ id: m.user_id, name: m.profile?.display_name ?? '' }))}
-              onChange={(k, v) => update(i, k, v)} onRemove={() => removeRow(i)} autoFocus={i === 0} />
+              onChange={(k, v) => update(i, k, v)} onSplit={(d) => updateSplit(i, d)} onRemove={() => removeRow(i)} autoFocus={i === 0} start={start} />
           ))}
 
           {rows.length < MAX_ROWS ? (
@@ -144,10 +147,10 @@ export default function AddExpenses() {
   );
 }
 
-function RowCard({ row, index, many, errors, today, payers, onChange, onRemove, autoFocus }: {
-  row: Row; index: number; many: boolean; errors: RowErrors; today: string;
+function RowCard({ row, index, many, errors, today, start, payers, onChange, onSplit, onRemove, autoFocus }: {
+  row: Row; index: number; many: boolean; errors: RowErrors; today: string; start: string;
   payers: { id: string; name: string }[];
-  onChange: (k: keyof ExpenseInput, v: string) => void; onRemove: () => void; autoFocus: boolean;
+  onChange: (k: keyof ExpenseInput, v: string) => void; onSplit: (d: SplitDraft) => void; onRemove: () => void; autoFocus: boolean;
 }) {
   const { categories, profile } = useApp();
   const [showNote, setShowNote] = useState(Boolean(row.note));
@@ -191,7 +194,7 @@ function RowCard({ row, index, many, errors, today, payers, onChange, onRemove, 
         </div>
         <div className="field">
           <label htmlFor={id('date')}>Date</label>
-          <input id={id('date')} type="date" className={`input${errors.date ? ' invalid' : ''}`} max={today} value={row.date}
+          <input id={id('date')} type="date" className={`input${errors.date ? ' invalid' : ''}`} min={start || undefined} max={today} value={row.date}
             onChange={(e) => onChange('date', e.target.value)} {...aria('date')} />
           {err('date')}
         </div>
@@ -204,6 +207,8 @@ function RowCard({ row, index, many, errors, today, payers, onChange, onRemove, 
         </select>
         {err('paidBy')}
       </div>
+
+      <SplitEditor id={id('split')} draft={row.split} onChange={onSplit} people={payers} amountText={row.amount} error={errors.split} />
 
       {showNote ? (
         <div className="field">

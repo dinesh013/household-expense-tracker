@@ -248,7 +248,20 @@ textarea.input { min-height: 80px; resize: vertical; }
 /* ---------- Chart ---------- */
 .chart { display: grid; gap: 16px; align-items: center; grid-template-columns: 140px minmax(0, 1fr); }
 .legend { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: 0.85rem; min-width: 0; }
-.legend li { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.legend li { min-width: 0; }
+.legend li.dim { opacity: 0.45; }
+.legend-line { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.legend-btn { display: block; width: 100%; border: none; background: transparent; color: inherit; font: inherit; text-align: left; padding: 6px 8px; margin: -2px -8px; border-radius: var(--radius-sm); cursor: pointer; box-sizing: content-box; }
+.legend-btn:hover { background: var(--surface-2); }
+.legend-btn[aria-pressed="true"] { background: var(--accent-soft); }
+.budget { display: grid; gap: 2px; margin: 4px 0 0 18px; }
+.budget-track { display: block; height: 6px; border-radius: 3px; background: var(--surface-2); overflow: hidden; }
+.budget-fill { display: block; height: 100%; border-radius: 3px; background: var(--accent); }
+.budget-fill.near { background: var(--warn, #f59e0b); }
+.budget-fill.over { background: var(--danger); }
+.budget-text { color: var(--muted); }
+.budget-text.near { color: var(--warn-text); font-weight: 600; }
+.budget-text.over { color: var(--danger); font-weight: 600; }
 .legend .swatch { width: 10px; height: 10px; border-radius: 3px; flex: none; }
 .legend .lname { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Amount and share never shrink or wrap; the name gives way (ellipsis) instead. */
@@ -268,6 +281,39 @@ textarea.input { min-height: 80px; resize: vertical; }
 .timeline { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
 .timeline li { border-left: 2px solid var(--border); padding-left: 12px; font-size: 0.88rem; }
 .timeline .when { font-size: 0.75rem; color: var(--muted); }
+
+/* ---------- Interactive dashboard ---------- */
+.stat-btn { font: inherit; color: inherit; text-align: left; cursor: pointer; width: 100%; }
+.stat-btn:hover { border-color: var(--accent); }
+.stat-btn.on { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent-soft); }
+.chart-readout { margin: 0 0 8px; min-height: 1.4em; }
+.filter-note { margin-top: 8px; }
+.list-anchor { scroll-margin-top: 72px; }
+.bars-plot { display: flex; justify-content: center; align-items: flex-end; gap: 2px; border-bottom: 1px solid var(--border); }
+.bar { flex: 1 1 0; min-width: 0; max-width: 56px; height: 100%; display: flex; align-items: flex-end; border: none; background: transparent; padding: 0; cursor: pointer; border-radius: 4px 4px 0 0; }
+.bar:hover:not(:disabled) { background: var(--surface-2); }
+.bar:disabled { cursor: default; }
+.bar-fill { display: block; width: 100%; border-radius: 4px 4px 0 0; background: var(--accent); opacity: 0.75; }
+.bar.on .bar-fill { opacity: 1; background: var(--accent-strong); }
+.bar.dim .bar-fill { opacity: 0.3; }
+/* Cut-off bar: a surface-coloured double slash across the top says "taller than shown". */
+.bar.clipped .bar-fill { position: relative; }
+.bar.clipped .bar-fill::after { content: ''; position: absolute; left: -1px; right: -1px; top: 8px; height: 5px;
+  background: var(--surface); transform: skewY(-25deg); }
+.bars-axis { display: flex; justify-content: center; gap: 2px; margin-top: 4px; }
+.bars-axis span { flex: 1 1 0; min-width: 0; max-width: 56px; text-align: center; font-size: 0.68rem; color: var(--muted); overflow: visible; white-space: nowrap; }
+
+/* ---------- Uneven split ---------- */
+.split { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 12px; margin: 0; display: grid; gap: 8px; min-width: 0; }
+.split legend { font-size: 0.85rem; font-weight: 600; padding: 0 4px; }
+.segmented.sm button { padding: 6px 8px; font-size: 0.85rem; }
+.split-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
+.split-list li { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.split-list label { font-size: 0.9rem; }
+.split-list .grow { flex: 1 1 auto; min-width: 0; }
+.split-input { display: flex; align-items: center; gap: 4px; flex: none; }
+.split-input .input { width: 96px; text-align: right; }
+.warn-text { color: var(--warn-text); }
 
 /* ---------- Change requests & AI Insight ---------- */
 .cr-card { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 12px; gap: 8px; }

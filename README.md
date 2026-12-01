@@ -12,11 +12,11 @@ final settlement is frozen and the month's expenses are locked.
 
 | Screen | What it does |
 | --- | --- |
-| **Dashboard** (`/`) | Month selector, total spent, each person's paid/share/balance, interim (or final) settlement, category donut, **AI Insight** (optional, see below), and an expense list grouped by day with search and person/category filters. Floating **Add expense** button. The Owner sees a banner when change requests are waiting. |
-| **Add expenses** | One expense, or several in one save (**Add another expense**, up to 20). Each new row copies the previous row's category, date and payer. Blank extra rows are skipped; if any row is invalid nothing is saved. Owner and Members. |
+| **Dashboard** (`/`) | Month selector, total spent, each person's paid/share/balance, interim (or final) settlement, category donut with **budget bars**, **daily spending** bars, a **6-month trend**, **AI Insight** (optional, see below), and an expense list grouped by day with search and person/category filters. **Interactive:** tap a category, a day or a person's card to filter the list (tap again to clear); tap a month in the trend to open it. Floating **Add expense** button. The Owner sees a banner when change requests are waiting. |
+| **Add expenses** | One expense, or several in one save (**Add another expense**, up to 20). Every row starts fresh: Groceries, today, paid by you. Each row can be split **Equally** (default), **By %** or **By ₹**. Blank extra rows are skipped; if any row is invalid nothing is saved. Owner and Members. |
 | **Expense** (`/expenses/:id`) | Amount, description, category, date, paid by, optional note. Shows **Logged by** and **Paid by** separately, plus the edit history. **Only the Owner edits or deletes.** Members see it read-only with **Request a change** (correct the fields + reason) and **Request deletion**; the Owner approves or rejects right there. Read-only for Viewers and closed months. |
 | **Settlement** (`/settlement`) | Who pays whom, a per-person breakdown, **Mark as paid** (with date), and Owner-only **Close** / **Reopen**. |
-| **Settings** | **Access** (create/share invite links, set roles, remove, pending links), **Categories** (Owner adds, renames, reorders and deletes), **Activity** (change requests waiting for the Owner and recent decisions, then the audit log: who added, edited or deleted which expense and when, with the amount and date; filter by person and type; everyone in the household can see it), **Profile** (name, household name, sign out, leave). |
+| **Settings** | **Access** (create/share invite links, set roles, remove, pending links), **Categories** (Owner adds, renames, reorders and deletes, and sets optional **monthly budgets**), **Activity** (change requests waiting for the Owner and recent decisions, then the audit log: who added, edited or deleted which expense and when, with the amount and date; filter by person and type; everyone in the household can see it), **Profile** (name, household name, sign out, leave). |
 
 ## Set up Supabase (one time)
 
@@ -31,6 +31,7 @@ final settlement is frozen and the month's expenses are locked.
    supabase/migrations/20261119000006_activity_log.sql
    supabase/migrations/20261120000007_change_requests.sql
    supabase/migrations/20261120000008_ai_insights.sql
+   supabase/migrations/20261130000009_split_start_budgets.sql
    ```
 3. **Authentication → Sign In / Providers → Email:** keep Email enabled and switch **"Confirm email" off**. The app
    doesn't use email at all (no magic links, no confirmations), so with confirmation on, new people couldn't
@@ -70,9 +71,10 @@ unsigned, so never expose this server.
 ```bash
 npm test              # unit tests: ₹ formatting, amount parsing, validation, IST month maths,
                       # change requests, AI Insight logic (with a fake Claude client, no API calls)
-npm run test:sql      # 46 scenario tests against the real migrations: RLS, roles, validation,
+npm run test:sql      # 52 scenario tests against the real migrations: RLS, roles, validation,
                       # settlement maths, close/lock/reopen, kept Paid marks, invite links, activity log,
-                      # Members add-only + change requests, AI Insight daily limit
+                      # Members add-only + change requests, AI Insight daily limit,
+                      # uneven splits (exact paise), start month, budgets, month totals
 npm run typecheck     # the app and the Edge Function
 npm run build
 ```
@@ -85,6 +87,16 @@ CloudFront. Set the two `VITE_` variables in the host's environment settings, an
 deployed URL to Supabase's Site URL.
 
 ## How the settlement works
+
+**Uneven splits.** An expense can be split **By %** or **By ₹** between chosen Owners/Members instead of equally.
+The database checks the shares add up (100%, or the exact amount) and stores each person's exact share in paise
+(percentages use largest-remainder rounding, so no paisa is lost). Each person's share for the month = their equal
+share of the equally-split expenses (rule below) + their exact shares of the split ones. Changing an expense's
+amount re-spreads a % split; a ₹ split must then be corrected. Members' change requests don't cover the split:
+they mention it in the reason and the Owner edits it.
+
+**Start month.** The household's records start in **October 2026**. Earlier months are hidden, can't get
+expenses and can't be closed. (New households start in the month they are created.)
 
 Calculated in Postgres (`compute_settlement`), so every user sees the same result:
 

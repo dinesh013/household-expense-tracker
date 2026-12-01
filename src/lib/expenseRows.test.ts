@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { blankRow, isBlank, rowAfter, rowsTotalPaise, validateRows } from './expenseRows';
+import { blankRow, freshDefaults, isBlank, rowsTotalPaise, validateRows } from './expenseRows';
 import { moveItem } from './order';
 
 const today = '2026-11-19';
@@ -7,11 +7,28 @@ const base = { categoryId: 'cat-groceries', date: today, paidBy: 'me' };
 const row = (amount: string, description: string, extra = {}) => ({ ...blankRow(base), amount, description, ...extra });
 
 describe('several expenses in one save', () => {
-  it('a new row copies category, date and payer, but not amount, description or note', () => {
-    const first = row('250', 'Milk', { note: 'x', date: '2026-11-18', paidBy: 'roommate' });
-    const next = rowAfter(first);
-    expect(next).toMatchObject({ categoryId: 'cat-groceries', date: '2026-11-18', paidBy: 'roommate', amount: '', description: '', note: '' });
-    expect(next.key).not.toBe(first.key);
+  it('a new row starts fresh: Groceries, today, the signed-in person, equal split', () => {
+    const cats = [{ id: 'c-rent', name: 'Rent' }, { id: 'c-g', name: 'Groceries' }];
+    const next = blankRow(freshDefaults(cats, today, 'me', ['roommate', 'me']));
+    expect(next).toMatchObject({ categoryId: 'c-g', date: today, paidBy: 'me', amount: '', description: '', note: '', split: { mode: 'equal' } });
+    expect(freshDefaults([{ id: 'c-rent', name: 'Rent' }], today, 'viewer', ['roommate']))
+      .toEqual({ categoryId: 'c-rent', date: today, paidBy: 'roommate' }); // no Groceries / can't pay: sensible fallbacks
+  });
+
+  it('checks the split and the start month per row', () => {
+    const r = validateRows([
+      row('100', 'Cake', { split: { mode: 'percent', shares: { me: '30', roommate: '60' } } }),
+      row('50', 'Old bill', { date: '2026-09-30' }),
+      row('90', 'Cab', { split: { mode: 'amount', shares: { me: '30', roommate: '60' } } }),
+    ], today, '2026-10-01');
+    expect(r.ok).toBe(false);
+    if (!r.ok) {
+      expect(r.errors[0].split).toBe('The percentages add up to 90%, not 100%.');
+      expect(r.errors[1].date).toBe('Records start in October 2026.');
+      expect(r.errors[2]).toEqual({});
+    }
+    const ok = validateRows([row('90', 'Cab', { split: { mode: 'amount', shares: { me: '30', roommate: '60' } } })], today, '2026-10-01');
+    expect(ok.ok && ok.values[0].split).toEqual({ mode: 'amount', shares: { me: 30, roommate: 60 } });
   });
 
   it('saves the filled rows and skips extra blank ones', () => {

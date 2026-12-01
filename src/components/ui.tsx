@@ -72,15 +72,20 @@ export function ThemeToggle() {
 }
 
 // ---------- Month switcher ----------
-export function MonthSwitcher({ value, basePath, badge }: { value: YearMonth; basePath: string; badge?: ReactNode }) {
+export function MonthSwitcher({ value, basePath, badge, min }: { value: YearMonth; basePath: string; badge?: ReactNode; min?: YearMonth | null }) {
   const now = currentMonth();
   const prev = addMonths(value, -1);
   const next = addMonths(value, 1);
   const canNext = compareMonths(next, now) <= 0;
+  const canPrev = !min || compareMonths(prev, min) >= 0;
   const href = (m: YearMonth) => (compareMonths(m, now) === 0 ? basePath : `${basePath}?m=${monthKey(m)}`);
   return (
     <div className="month-switcher">
-      <Link className="icon-btn" to={href(prev)} aria-label={`Previous month, ${monthLabel(prev)}`}>{Icon.left}</Link>
+      {canPrev ? (
+        <Link className="icon-btn" to={href(prev)} aria-label={`Previous month, ${monthLabel(prev)}`}>{Icon.left}</Link>
+      ) : (
+        <span className="icon-btn" aria-hidden="true" style={{ opacity: 0.25 }}>{Icon.left}</span>
+      )}
       <div className="month-title">
         <strong>{monthLabel(value)}</strong>
         {badge}

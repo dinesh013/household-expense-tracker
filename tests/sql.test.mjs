@@ -105,6 +105,10 @@ await check('owner creates household with 9 default categories', async () => {
   eq(c.n, 9, 'category count');
   catId = (await one("select id from public.categories where household_id = $1 and name = 'Groceries'", [hid])).id;
   eq(await rpc('household_role', hid), 'owner', 'role');
+  eq((await one('select start_month::text as m from public.households where id = $1', [hid])).m, `${today.slice(0, 8)}01`, 'starts this month');
+  // These tests backdate expenses by months, so start the household a year ago.
+  await service();
+  await db.query("update public.households set start_month = (date_trunc('month', now()) - interval '12 months')::date where id = $1", [hid]);
 });
 await check('cannot create a second household', async () => {
   await as(arun);
@@ -476,7 +480,7 @@ await check('adding, editing and deleting are all logged, with who and a snapsho
   const rows = await log(exp.id);
   eq(rows.map((r) => r.action), ['created', 'updated', 'deleted'], 'three entries, kept after the delete');
   assert(rows.every((r) => r.changed_by === arun.id), 'each entry names who did it');
-  eq(rows[0].snapshot, { amount: 120, description: 'Bread', category_id: catId, expense_date: today, paid_by: arun.id, note: 'bakery' }, 'added snapshot');
+  eq(rows[0].snapshot, { amount: 120, description: 'Bread', category_id: catId, expense_date: today, paid_by: arun.id, note: 'bakery', split: null }, 'added snapshot');
   eq(rows[1].snapshot.amount, 150, 'edit snapshot has the new amount');
   eq(rows[1].changes.amount, { from: 120, to: 150 }, 'edit changes');
   eq(rows[2].snapshot.amount, 150, 'delete snapshot has what was deleted');
@@ -511,7 +515,12 @@ await check('migration backfills snapshots of older entries as they were at the 
   await service();
   await db.query('update public.expense_history set snapshot = null where expense_id = $1', [exp.id]);
   await db.exec(readFileSync(join(migDir, '20261119000006_activity_log.sql'), 'utf8')); // re-runnable
-  eq((await log(exp.id)).map((r) => r.snapshot), expected, 'backfilled snapshots match');
+  // 0006's backfill predates splits, so compare without that key; then put the later migrations back.
+  const noSplit = ({ split: _s, ...rest }) => rest;
+  eq((await log(exp.id)).map((r) => r.snapshot), expected.map(noSplit), 'backfilled snapshots match');
+  for (const f of readdirSync(migDir).filter((f) => f.endsWith('.sql') && f > '20261119000006').sort()) {
+    await db.exec(readFileSync(join(migDir, f), 'utf8'));
+  }
 });
 
 console.log('\nMembers add only; change requests');
@@ -621,6 +630,85 @@ await check('5 insights a day per household; failures don\'t count; only the cre
   await expectError(() => rpc('claim_ai_insight', hid, ty, tm), /not a member/);
   eq((await one('select count(*)::int as n from public.ai_insights')).n, 0, 'outsider reads nothing');
   eq(await rpc('ai_insights_used_today', hid), 0, 'outsider gets no count');
+});
+
+console.log('\nUneven split, start month, budgets, month totals');
+const shareOf = (s, uid) => s.people.find((p) => p.user_id === uid)?.share_paise ?? 0;
+const splitExpense = (amount, desc, split, by = arun) => db.query(
+  `insert into public.expenses (household_id, amount, description, category_id, expense_date, paid_by, split)
+   values ($1, $2, $3, $4, $5, $6, $7) returning *`, [hid, amount, desc, catId, today, by.id, split === null ? null : JSON.stringify(split)]);
+
+await check('percentage split: exact paise that add up, largest remainder', async () => {
+  await as(arun);
+  const e = (await splitExpense('100.01', 'Party snacks', { mode: 'percent', shares: { [arun.id]: 33.33, [late.id]: 66.67 } })).rows[0];
+  eq(e.split.paise, { [arun.id]: 3333, [late.id]: 6668 }, 'paise');
+  eq(e.split.shares, { [arun.id]: 33.33, [late.id]: 66.67 }, 'shares kept as entered');
+  const tiny = (await splitExpense('0.01', 'One paisa', { mode: 'percent', shares: { [arun.id]: 50, [late.id]: 50 } })).rows[0];
+  eq(Object.values(tiny.split.paise).reduce((a, b) => a + b, 0), 1, 'never loses or invents a paisa');
+  const eqSplit = (await splitExpense('10.00', 'Equal one', { mode: 'equal', shares: {} })).rows[0];
+  eq(eqSplit.split, null, "'equal' is stored as no split");
+});
+
+await check('split validation', async () => {
+  await as(arun);
+  await expectError(() => splitExpense('100', 'x', { mode: 'percent', shares: { [arun.id]: 60, [late.id]: 30 } }), /add up to 90%, not 100%/);
+  await expectError(() => splitExpense('100', 'x', { mode: 'amount', shares: { [arun.id]: 60, [late.id]: 30 } }), /adds up to ₹90.00, but the expense is ₹100.00/);
+  await expectError(() => splitExpense('100', 'x', { mode: 'amount', shares: { [arun.id]: 50, [vik.id]: 50 } }), /must be an Owner or Member/);
+  await expectError(() => splitExpense('100', 'x', { mode: 'amount', shares: { [arun.id]: -10, [late.id]: 110 } }), /zero or more/);
+  await expectError(() => splitExpense('100', 'x', { mode: 'thirds', shares: {} }), /Choose how to split/);
+  await expectError(() => splitExpense('100', 'x', { mode: 'percent', shares: { [arun.id]: 0 } }), /at least one person/);
+});
+
+await check('settlement adds each person’s exact split share; equal expenses still split equally', async () => {
+  await as(arun);
+  const before = await rpc('get_month_summary', hid, ty, tm);
+  await splitExpense('300.00', 'Late’s birthday cake', { mode: 'amount', shares: { [arun.id]: 0, [late.id]: 300 } });
+  const after = await rpc('get_month_summary', hid, ty, tm);
+  eq(shareOf(after, late.id) - shareOf(before, late.id), 30000, 'all of it on Late');
+  eq(shareOf(after, arun.id) - shareOf(before, arun.id), 0, 'nothing on Arun');
+  eq(after.total_paise - before.total_paise, 30000, 'total');
+  eq(after.equal_split_paise, before.equal_split_paise, 'equal pool unchanged');
+  eq(after.people.reduce((a, p) => a + p.share_paise, 0), after.total_paise, 'shares add up to the total');
+  eq(after.people.reduce((a, p) => a + p.balance_paise, 0), 0, 'balances net to zero');
+});
+
+await check('editing the amount re-spreads a % split; an amount split must still add up', async () => {
+  await as(arun);
+  const pct = (await splitExpense('200.00', 'Shared cab', { mode: 'percent', shares: { [arun.id]: 25, [late.id]: 75 } })).rows[0];
+  const upd = (await db.query('update public.expenses set amount = 400 where id = $1 returning split', [pct.id])).rows[0];
+  eq(upd.split.paise, { [arun.id]: 10000, [late.id]: 30000 }, 're-spread');
+  const amt = (await splitExpense('200.00', 'Shared dinner', { mode: 'amount', shares: { [arun.id]: 50, [late.id]: 150 } })).rows[0];
+  await expectError(() => db.query('update public.expenses set amount = 250 where id = $1', [amt.id]), /adds up to ₹200.00, but the expense is ₹250.00/);
+  await db.query(`update public.expenses set split = null where id = $1`, [amt.id]);
+  const h = await one("select changes from public.expense_history where expense_id = $1 and action = 'updated' order by seq desc limit 1", [amt.id]);
+  eq([h.changes.split.from.mode, h.changes.split.to], ['amount', null], 'split change in the activity log');
+});
+
+await check('nothing before the start month: no expenses, no closing; totals start there', async () => {
+  await service();
+  const start = `${prevY}-${String(prevM).padStart(2, '0')}-01`;
+  await db.query('update public.households set start_month = $1 where id = $2', [start, hid]);
+  await as(arun);
+  const before = new Date(Date.UTC(prevY, prevM - 2, 15)).toISOString().slice(0, 10);
+  await expectError(() => insertExpense('10', 'Too early', arun.id, before), /records start in/);
+  const [by, bm] = before.split('-').map(Number);
+  await expectError(() => rpc('close_month', hid, by, bm), /records start in/);
+  const rows = (await db.query("select * from public.month_totals($1, $2::date - 400, $3::date)", [hid, today, today])).rows;
+  eq(rows.map((r) => [r.year, r.month]), [[prevY, prevM], [ty, tm]], 'from the start month to this month');
+  assert(rows.every((r) => Number(r.total_paise) >= 0), 'totals');
+  await as(outsider);
+  eq((await db.query('select * from public.month_totals($1, $2::date - 60, $2::date)', [hid, today])).rows.length, 0, 'outsider gets nothing');
+  await service();
+  await db.query("update public.households set start_month = (date_trunc('month', now()) - interval '12 months')::date where id = $1", [hid]);
+});
+
+await check('category budgets: Owner sets them, Members cannot', async () => {
+  await as(arun);
+  await db.query('update public.categories set monthly_budget = 8000 where id = $1', [catId]);
+  await expectError(() => db.query('update public.categories set monthly_budget = -5 where id = $1', [catId]), /monthly_budget_check/);
+  await as(late);
+  eq((await db.query('update public.categories set monthly_budget = 1 where id = $1', [catId])).affectedRows, 0, 'member changes nothing');
+  eq(Number((await one('select monthly_budget from public.categories where id = $1', [catId])).monthly_budget), 8000, 'budget kept');
 });
 
 console.log(`\n${passed} passed, ${failed} failed`);

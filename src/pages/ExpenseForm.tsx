@@ -3,13 +3,15 @@ import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import { supabase } from '../lib/supabase';
 import { errorText, must, rpc } from '../lib/api';
 import { activePayers, useApp } from '../lib/session';
-import { compareMonths, currentMonth, dateTimeLabel, formatRupees, istToday, monthKey, shortDate, validateExpense, type ExpenseInput } from '../lib/format';
+import { compareMonths, currentMonth, dateTimeLabel, formatRupees, istToday, monthKey, validateExpense, type ExpenseInput } from '../lib/format';
 import type { ChangeRequest, Expense, HistoryEntry } from '../lib/types';
 import { Icon, Spinner, useToast } from '../components/ui';
 import { ChangeRequestCard } from '../components/ChangeRequestCard';
-import { LAST_CATEGORY_KEY } from '../lib/expenseRows';
+import { startLabel } from '../lib/expenseRows';
+import { checkSplit, describeSplit, draftFromStored, EQUAL_SPLIT, type SplitDraft } from '../lib/split';
+import { SplitEditor } from '../components/SplitEditor';
 import { CR_COLUMNS, diffChanges } from '../lib/changeRequests';
-import type { Lookup } from '../lib/activity';
+import { FIELD_LABEL, formatValue, type Lookup } from '../lib/activity';
 
 const formFrom = (exp: Expense): ExpenseInput => ({
   amount: Number(exp.amount).toFixed(2),
@@ -40,16 +42,17 @@ export default function ExpenseForm() {
   const [crMode, setCrMode] = useState<null | 'edit' | 'delete'>(null);
   const [reason, setReason] = useState('');
   const [reloadKey, setReloadKey] = useState(0);
+  const [split, setSplit] = useState<SplitDraft>(EQUAL_SPLIT);
+  const [splitError, setSplitError] = useState<string | undefined>();
 
   const payers = activePayers(members);
   const selfIsPayer = payers.some((m) => m.user_id === profile?.id);
   const initialDate = /^\d{4}-\d{2}-\d{2}$/.test(params.get('date') ?? '') && params.get('date')! <= today ? params.get('date')! : today;
-  const lastCat = localStorage.getItem(LAST_CATEGORY_KEY);
 
   const [form, setForm] = useState<ExpenseInput>({
     amount: '',
     description: '',
-    categoryId: categories.find((c) => c.id === lastCat)?.id ?? categories[0]?.id ?? '',
+    categoryId: categories.find((c) => c.name.toLowerCase() === 'groceries')?.id ?? categories[0]?.id ?? '',
     date: initialDate,
     paidBy: selfIsPayer ? profile!.id : payers[0]?.user_id ?? '',
     note: '',
@@ -79,6 +82,7 @@ export default function ExpenseForm() {
         setLocked(isLocked);
         setRequest((crs as ChangeRequest[])[0] ?? null);
         setForm(formFrom(exp));
+        setSplit(draftFromStored(exp.split));
       } catch (err) {
         setError(errorText(err));
       } finally {
@@ -98,7 +102,10 @@ export default function ExpenseForm() {
     setReason('');
     setErrors({});
     setError(null);
-    if (original) setForm(formFrom(original));
+    if (original) {
+      setForm(formFrom(original));
+      setSplit(draftFromStored(original.split));
+    }
   }
 
   async function sendRequest(kind: 'edit' | 'delete', changes: object) {
@@ -130,21 +137,30 @@ export default function ExpenseForm() {
       setError(v.error);
       return;
     }
+    const start = household?.start_month ?? '';
+    if (v.value.expense_date < start && v.value.expense_date !== original?.expense_date) {
+      setErrors({ date: `Records start in ${startLabel(start)}.` });
+      return setError('Please fix the highlighted fields.');
+    }
     if (crMode === 'edit') {
       const changes = diffChanges(original!, v.value);
       if (Object.keys(changes).length === 0) return setError('Change at least one field above, then send the request.');
       return sendRequest('edit', changes);
     }
+    const sp = checkSplit(split, form.amount);
+    if (!sp.ok) {
+      setSplitError(sp.error);
+      return setError('Please fix the split.');
+    }
     setBusy(true);
     try {
       if (original) {
-        await must(supabase.from('expenses').update(v.value).eq('id', original.id));
+        await must(supabase.from('expenses').update({ ...v.value, split: sp.value }).eq('id', original.id));
         toast('Expense updated');
       } else {
-        await must(supabase.from('expenses').insert({ ...v.value, household_id: household!.id }));
+        await must(supabase.from('expenses').insert({ ...v.value, split: sp.value, household_id: household!.id }));
         toast('Expense added');
       }
-      localStorage.setItem(LAST_CATEGORY_KEY, v.value.category_id);
       navigate(backTo);
     } catch (err) {
       setError(errorText(err));
@@ -167,6 +183,11 @@ export default function ExpenseForm() {
 
   if (loading) return <Spinner />;
 
+  // Everyone who can pay, plus anyone already in this expense's split who has since left.
+  const splitPeople = [
+    ...payers.map((m) => ({ id: m.user_id, name: m.profile?.display_name ?? '' })),
+    ...Object.keys(original?.split?.shares ?? {}).filter((id) => !payers.some((m) => m.user_id === id)).map((id) => ({ id, name: nameOf(id) })),
+  ];
   const payerOptions = original && !payers.some((m) => m.user_id === original.paid_by)
     ? [...payers.map((m) => ({ id: m.user_id, name: m.profile?.display_name ?? '' })), { id: original.paid_by, name: nameOf(original.paid_by) }]
     : payers.map((m) => ({ id: m.user_id, name: m.profile?.display_name ?? '' }));
@@ -221,7 +242,7 @@ export default function ExpenseForm() {
           </div>
           <div className="field">
             <label htmlFor="date">Date</label>
-            <input id="date" type="date" className={`input${errors.date ? ' invalid' : ''}`} max={today} value={form.date}
+            <input id="date" type="date" className={`input${errors.date ? ' invalid' : ''}`} min={household?.start_month} max={today} value={form.date}
               onChange={(e) => set('date')(e.target.value)} disabled={fieldsDisabled} aria-invalid={Boolean(errors.date)} />
             {errors.date && <span className="field-error">{errors.date}</span>}
           </div>
@@ -234,6 +255,17 @@ export default function ExpenseForm() {
           </select>
           {errors.paidBy && <span className="field-error">{errors.paidBy}</span>}
         </div>
+
+        {readOnly || crMode ? (
+          <div className="field">
+            <span className="label">Split</span>
+            <span className="small">{describeSplit(original?.split, nameOf)}</span>
+            {crMode === 'edit' && original?.split && <span className="tiny muted">To change the split, say so in your reason.</span>}
+          </div>
+        ) : (
+          <SplitEditor id="split" draft={split} onChange={(d) => { setSplit(d); setSplitError(undefined); }}
+            people={splitPeople} amountText={form.amount} error={splitError} />
+        )}
 
         <div className="field">
           <label htmlFor="note">Note <span className="muted">(optional)</span></label>
@@ -291,15 +323,9 @@ export default function ExpenseForm() {
 
 function History({ entries }: { entries: HistoryEntry[] }) {
   const { nameOf, categories } = useApp();
-  const fmt = (field: string, v: unknown): string => {
-    if (v === null || v === undefined || v === '') return '—';
-    if (field === 'amount') return formatRupees(v as number);
-    if (field === 'category_id') return categories.find((c) => c.id === v)?.name ?? 'a removed category';
-    if (field === 'paid_by') return nameOf(v as string);
-    if (field === 'expense_date') return shortDate(v as string);
-    return `“${String(v)}”`;
-  };
-  const LABEL: Record<string, string> = { amount: 'amount', description: 'description', category_id: 'category', expense_date: 'date', paid_by: 'paid by', note: 'note' };
+  const look: Lookup = { nameOf, categoryName: (id) => categories.find((c) => c.id === id)?.name };
+  const fmt = (field: string, v: unknown) => formatValue(field, v, look);
+  const LABEL = FIELD_LABEL;
 
   return (
     <section className="card" aria-labelledby="hist-h">

@@ -5,6 +5,8 @@ import { useApp } from '../../lib/session';
 import type { Category } from '../../lib/types';
 import { moveItem } from '../../lib/order';
 import { categoryColour, Icon, useToast } from '../../components/ui';
+import { formatRupees } from '../../lib/format';
+import { parseHundredths } from '../../lib/split';
 
 const validName = (n: string) => (n.trim() ? (n.trim().length > 40 ? 'Keep it under 40 characters.' : null) : 'Enter a name.');
 
@@ -101,6 +103,7 @@ export default function Categories() {
           ))}
         </ul>
       </section>
+      <BudgetsCard categories={order} isOwner={isOwner} onSaved={async () => { toast('Budgets saved'); await refresh(); }} />
       {isOwner ? (
         <form className="card stack" onSubmit={add} noValidate>
           <h2>Add a category</h2>
@@ -224,5 +227,69 @@ function DeletePanel({ c, usage, others, busy, onCancel, onDelete }: {
       {body}
       <div><button className="btn ghost sm" onClick={onCancel}>Cancel</button></div>
     </div>
+  );
+}
+
+const budgetText = (v: Category['monthly_budget']) => (v === null || v === undefined ? '' : String(Number(v)));
+
+/** Monthly budget per category (Owner edits; everyone sees them). Shown as progress bars on the dashboard. */
+function BudgetsCard({ categories, isOwner, onSaved }: { categories: Category[]; isOwner: boolean; onSaved: () => Promise<void> }) {
+  const [values, setValues] = useState<Record<string, string>>({});
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  useEffect(() => { setValues(Object.fromEntries(categories.map((c) => [c.id, budgetText(c.monthly_budget)]))); }, [categories]);
+
+  if (!isOwner) {
+    const set = categories.filter((c) => c.monthly_budget);
+    if (set.length === 0) return null;
+    return (
+      <section className="card" aria-labelledby="bud-h">
+        <div className="card-head"><h2 id="bud-h">Monthly budgets</h2></div>
+        <ul className="list">{set.map((c) => <li key={c.id} className="list-item"><span className="grow">{c.name}</span><span className="num">{formatRupees(c.monthly_budget!)}</span></li>)}</ul>
+      </section>
+    );
+  }
+
+  const changed = categories.filter((c) => (values[c.id] ?? '').trim() !== budgetText(c.monthly_budget));
+  async function save(e: FormEvent) {
+    e.preventDefault();
+    setError(null);
+    for (const c of changed) {
+      const h = parseHundredths(values[c.id] ?? '');
+      if (h === null || h > 1_000_000_000) return setError(`Check the budget for ${c.name}: a number up to ₹1,00,00,000.`);
+    }
+    setBusy(true);
+    try {
+      for (const c of changed) {
+        const h = parseHundredths(values[c.id] ?? '') ?? 0;
+        await must(supabase.from('categories').update({ monthly_budget: h === 0 ? null : (h / 100).toFixed(2) }).eq('id', c.id));
+      }
+      await onSaved();
+    } catch (err) {
+      setError(errorText(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return (
+    <form className="card stack" aria-labelledby="bud-h" onSubmit={save} noValidate>
+      <div className="card-head"><h2 id="bud-h">Monthly budgets</h2></div>
+      <p className="small muted">Optional. The dashboard shows how each month is tracking against these. Leave blank for no budget.</p>
+      {error && <div className="alert error" role="alert">{error}</div>}
+      <ul className="split-list">
+        {categories.map((c) => (
+          <li key={c.id}>
+            <label htmlFor={`bud-${c.id}`} className="grow truncate">{c.name}</label>
+            <span className="split-input">
+              <span aria-hidden="true">₹</span>
+              <input id={`bud-${c.id}`} className="input num" inputMode="decimal" placeholder="No budget" autoComplete="off"
+                value={values[c.id] ?? ''} onChange={(e) => setValues((v) => ({ ...v, [c.id]: e.target.value }))} />
+            </span>
+          </li>
+        ))}
+      </ul>
+      <div><button className="btn" disabled={busy || changed.length === 0}>{busy ? 'Saving…' : 'Save budgets'}</button></div>
+    </form>
   );
 }

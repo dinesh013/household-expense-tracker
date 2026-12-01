@@ -10,6 +10,8 @@ export interface Household {
   id: string;
   name: string;
   created_at: string;
+  /** First day of the household's first month (YYYY-MM-01). Nothing exists before it. */
+  start_month: string;
 }
 
 export interface Member {
@@ -25,6 +27,17 @@ export interface Category {
   id: string;
   name: string;
   sort_order: number;
+  /** Owner-set monthly budget in rupees, or null. */
+  monthly_budget: number | string | null;
+}
+
+/** An uneven split as stored on an expense (null on the expense = equal split). */
+export interface StoredSplit {
+  mode: 'percent' | 'amount';
+  /** What was entered: percentages or rupee amounts per user id. */
+  shares: Record<string, number>;
+  /** Exact share per user id in paise, worked out by the database. */
+  paise?: Record<string, number>;
 }
 
 export interface Expense {
@@ -37,6 +50,7 @@ export interface Expense {
   paid_by: string;
   logged_by: string;
   note: string | null;
+  split: StoredSplit | null;
   created_at: string;
   updated_at: string;
 }
@@ -57,6 +71,7 @@ export interface ExpenseSnapshot {
   expense_date: string;
   paid_by: string;
   note: string | null;
+  split?: StoredSplit | null;
 }
 
 /** One row of the household activity log (an expense added, edited or deleted). */
@@ -96,6 +111,8 @@ export interface MonthSummary {
   is_past: boolean;
   is_current: boolean;
   total_paise: number;
+  /** Part of the total shared equally (the rest is in uneven splits). Missing in months closed before 0009. */
+  equal_split_paise?: number;
   participant_count: number;
   people: Person[];
   transfers: Transfer[];

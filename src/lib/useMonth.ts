@@ -4,13 +4,22 @@ import { supabase } from './supabase';
 import { errorText, must, rpc } from './api';
 import { compareMonths, currentMonth, monthRange, parseMonthKey, type YearMonth } from './format';
 import type { Expense, MonthSummary } from './types';
+import { useApp } from './session';
 
-/** Month from ?m=YYYY-MM, never in the future; defaults to the current IST month. */
+/** The household's first month (nothing exists before it). */
+export function useStartMonth(): YearMonth | null {
+  const { household } = useApp();
+  return parseMonthKey(household?.start_month?.slice(0, 7));
+}
+
+/** Month from ?m=YYYY-MM, never in the future or before the start month; defaults to the current IST month. */
 export function useSelectedMonth(): YearMonth {
   const [params] = useSearchParams();
+  const start = useStartMonth();
   const now = currentMonth();
   const parsed = parseMonthKey(params.get('m'));
-  return parsed && compareMonths(parsed, now) <= 0 ? parsed : now;
+  const m = parsed && compareMonths(parsed, now) <= 0 ? parsed : now;
+  return start && compareMonths(m, start) < 0 ? start : m;
 }
 
 export function useMonthData(householdId: string, ym: YearMonth, withExpenses = true) {

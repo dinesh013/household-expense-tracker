@@ -80,13 +80,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
       const hid = (mine as { household_id: string }).household_id;
       const [h, ms, cs] = await Promise.all([
-        must(supabase.from('households').select('id, name, created_at').eq('id', hid).single()),
+        must(supabase.from('households').select('id, name, created_at, start_month').eq('id', hid).single()),
         must(supabase
           .from('household_members')
           .select('id, user_id, role, joined_at, removed_at, profile:profiles(display_name, email)')
           .eq('household_id', hid)
           .order('joined_at')),
-        must(supabase.from('categories').select('id, name, sort_order').eq('household_id', hid).order('sort_order').order('name')),
+        must(supabase.from('categories').select('id, name, sort_order, monthly_budget').eq('household_id', hid).order('sort_order').order('name')),
       ]);
       setHousehold(h as unknown as Household);
       setRole((mine as { role: Role }).role);
