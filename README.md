@@ -15,7 +15,7 @@ final settlement is frozen and the month's expenses are locked.
 | **Dashboard** (`/`) | Month selector, total spent, each person's paid/share/balance, interim (or final) settlement, category donut with **budget bars**, **daily spending** bars, a **6-month trend**, **AI Insight** (optional, see below), and an expense list grouped by day with search and person/category filters. **By person**: everyone's paid vs share, or one person's month (paid, share, balance, share by category, what they logged, and their share over 6 months). **Interactive:** tap a category, a day or a person to filter the list; tap it again, or anywhere outside the charts, to clear; tap a month in a trend to open it. Floating **Add expense** button. The Owner sees a banner when change requests are waiting. |
 | **Add expenses** | One expense, or several in one save (**Add another expense**, up to 20). Every row starts fresh: Groceries, today, paid by you. Each row can be split **Equally** (default), **By %** or **By ₹**. Blank extra rows are skipped; if any row is invalid nothing is saved. Owner and Members. |
 | **Expense** (`/expenses/:id`) | Amount, description, category, date, paid by, optional note. Shows **Logged by** and **Paid by** separately, plus the edit history. **Only the Owner edits or deletes.** Members see it read-only with **Request a change** (correct the fields + reason) and **Request deletion**; the Owner approves or rejects right there. Read-only for Viewers and closed months. |
-| **Settlement** (`/settlement`) | Who pays whom, a per-person breakdown, **Mark as paid** (with date), and Owner-only **Close** / **Reopen**. |
+| **Settlement** (`/settlement`) | Who pays whom, **Record a payment** made during the month (interim settlement: it comes off what's still owed), a per-person breakdown, **Mark as paid** (with date) on the final settlement, and Owner-only **Close** / **Reopen**. |
 | **Settings** | **Access** (create/share invite links, set roles, remove, pending links), **Categories** (Owner adds, renames, reorders and deletes, and sets optional **monthly budgets**), **Activity** (change requests waiting for the Owner and recent decisions, then the audit log: who added, edited or deleted which expense and when, with the amount and date; filter by person and type; everyone in the household can see it), **Profile** (name, household name, sign out, leave). |
 
 ## Set up Supabase (one time)
@@ -32,6 +32,7 @@ final settlement is frozen and the month's expenses are locked.
    supabase/migrations/20261120000007_change_requests.sql
    supabase/migrations/20261120000008_ai_insights.sql
    supabase/migrations/20261130000009_split_start_budgets.sql
+   supabase/migrations/20261203000010_interim_payments.sql
    ```
 3. **Authentication → Sign In / Providers → Email:** keep Email enabled and switch **"Confirm email" off**. The app
    doesn't use email at all (no magic links, no confirmations), so with confirmation on, new people couldn't
@@ -71,10 +72,11 @@ unsigned, so never expose this server.
 ```bash
 npm test              # unit tests: ₹ formatting, amount parsing, validation, IST month maths,
                       # change requests, AI Insight logic (with a fake Claude client, no API calls)
-npm run test:sql      # 52 scenario tests against the real migrations: RLS, roles, validation,
+npm run test:sql      # 55 scenario tests against the real migrations: RLS, roles, validation,
                       # settlement maths, close/lock/reopen, kept Paid marks, invite links, activity log,
                       # Members add-only + change requests, AI Insight daily limit,
-                      # uneven splits (exact paise), start month, budgets, month totals
+                      # uneven splits (exact paise), start month, budgets, month totals, interim payments
+                      # + 6 automatic-migration tests (Drizzle: fresh, hand-made, partial, new, failing)
 npm run typecheck     # the app and the Edge Function
 npm run build
 ```
@@ -86,6 +88,26 @@ CloudFront. Set the two `VITE_` variables in the host's environment settings, an
 (serve `index.html` for unknown paths) so deep links like `/settlement?m=2026-10` work. Then add the
 deployed URL to Supabase's Site URL.
 
+### Automatic migrations (one-time setup)
+
+Production deploys on Vercel run `npm run migrate && npm run build`. `scripts/migrate.mjs` (Drizzle migrator)
+applies any new SQL migration in `supabase/migrations/` **before** the new site goes live, so you no longer run
+them in the SQL Editor.
+
+1. Supabase → **Connect** → copy the **Session pooler** connection string (works over IPv4; the direct
+   `db.…supabase.co` host is IPv6-only). Put your database password in place of `[YOUR-PASSWORD]`
+   (Project Settings → Database lets you reset it if you don't know it).
+2. Vercel → your project → **Settings → Environment Variables** → add `DATABASE_URL` with that value, for
+   **Production** only. It is a server-only secret: never prefix it with `VITE_`, never put it in `.env` or Git.
+3. Redeploy. The build log shows `migrate: existing database detected, marked as applied: …` the first time
+   (migrations you already ran by hand are recognised by what they created and are not re-run), then
+   `applied N migration(s)` or `database is up to date`.
+
+- All pending migrations run in **one transaction**. If one fails, the build fails and the old site stays live.
+- Preview deploys never touch the database. Without `DATABASE_URL`, migrations are skipped with a warning.
+- **New schema change:** `npm run migration:new -- add_something` creates the file and registers it in the
+  Drizzle journal (`supabase/migrations/meta/_journal.json`). Never edit a migration that has been deployed.
+
 ## How the settlement works
 
 **Uneven splits.** An expense can be split **By %** or **By ₹** between chosen Owners/Members instead of equally.
@@ -94,6 +116,14 @@ The database checks the shares add up (100%, or the exact amount) and stores eac
 share of the equally-split expenses (rule below) + their exact shares of the split ones. Changing an expense's
 amount re-spreads a % split; a ₹ split must then be corrected. Members' change requests don't cover the split:
 they mention it in the reason and the Owner edits it.
+
+**Interim settlements.** Someone can pay back part or all of what they owe before the month is closed. The payer,
+the receiver or the Owner records it (Settlement → Record a payment); it moves that amount off what's still owed, and
+the final settlement at close is worked out after it. Whoever recorded it, or the Owner, can remove it until the
+month is closed.
+
+**How many people?** There's no fixed limit: the settlement works for any number of Owners/Members and needs at most
+(people − 1) payments. The screens are designed for a household of about 2–8.
 
 **Start month.** The household's records start in **October 2026**. Earlier months are hidden, can't get
 expenses and can't be closed. (New households start in the month they are created.)

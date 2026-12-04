@@ -168,6 +168,12 @@ function SettlementCard({ summary, ymKey }: { summary: MonthSummary; ymKey: stri
       ) : (
         lines.map((t, i) => <TransferLine key={i} from={nameOf(t.from)} to={nameOf(t.to)} paise={t.amount_paise} />)
       )}
+      {(summary.interim_payments ?? []).length > 0 && (
+        <p className="tiny muted" style={{ margin: '6px 0 0' }}>
+          {formatPaise((summary.interim_payments ?? []).reduce((a, p) => a + p.amount_paise, 0))} already paid back this month
+          {closed ? ' (counted above)' : '; the amounts above are what is still owed'}.
+        </p>
+      )}
       <div className="row" style={{ marginTop: 8 }}>
         {closed && lines.length > 0 && <span className="small muted">{settledCount} of {lines.length} settled</span>}
         <span className="spacer" />

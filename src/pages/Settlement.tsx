@@ -7,6 +7,7 @@ import type { MonthSummary, Payment } from '../lib/types';
 import { isSettled } from '../lib/settlement';
 import { MonthSwitcher, Spinner, StatusBadge, useToast } from '../components/ui';
 import { TransferLine } from '../components/charts';
+import { InterimPaymentsCard, useCanRecord, type PaymentPrefill } from '../components/InterimPayments';
 
 export default function Settlement() {
   const { household, isOwner, nameOf, revalidate } = useApp();
@@ -16,6 +17,11 @@ export default function Settlement() {
   const toast = useToast();
   const [busy, setBusy] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [prefill, setPrefill] = useState<PaymentPrefill | null>(null);
+  const recordFor = (p: PaymentPrefill) => {
+    setPrefill(p);
+    requestAnimationFrame(() => document.getElementById('interim-payments')?.scrollIntoView({ behavior: 'smooth', block: 'start' }));
+  };
   useEffect(() => { revalidate(); }, [revalidate]);
 
   async function ownerAction(fn: 'close_month' | 'reopen_month') {
@@ -44,7 +50,8 @@ export default function Settlement() {
       {loading || !summary ? <Spinner /> : (
         <>
           <StatusNote summary={summary} nameOf={nameOf} />
-          <Payments summary={summary} onChanged={reload} />
+          <Payments summary={summary} onChanged={reload} onRecord={recordFor} />
+          <InterimPaymentsCard summary={summary} ym={ym} prefill={prefill} onPrefillDone={() => setPrefill(null)} onChanged={reload} />
           {summary.status === 'reopened' && summary.payments.length > 0 && <RecordedPayments summary={summary} onChanged={reload} />}
           <Breakdown summary={summary} />
           {isOwner && (summary.is_past || summary.status === 'closed') && (
@@ -69,8 +76,9 @@ export default function Settlement() {
           )}
           <p className="tiny muted">
             How it works: everything spent in the month is added up and split equally between the Owner and Members
-            (Viewers aren't included). Each person's balance is what they paid minus their share, and the fewest payments
-            needed to even things out are listed above. Amounts are exact to the paisa; any leftover paisa goes to one person
+            (Viewers aren't included), except expenses split by % or ₹. Each person's balance is what they paid minus
+            their share, adjusted for anything already paid back during the month, and the fewest payments needed to
+            even things out are listed above. Amounts are exact to the paisa; any leftover paisa goes to one person
             so the totals always match.
           </p>
         </>
@@ -97,8 +105,10 @@ function StatusNote({ summary, nameOf }: { summary: MonthSummary; nameOf: (id: s
   return <div className="alert warn"><strong>Interim.</strong> This month has ended and is waiting for the Owner to close it.</div>;
 }
 
-function Payments({ summary, onChanged }: { summary: MonthSummary; onChanged: () => Promise<void> }) {
+function Payments({ summary, onChanged, onRecord }: { summary: MonthSummary; onChanged: () => Promise<void>; onRecord: (p: PaymentPrefill) => void }) {
   const { nameOf } = useApp();
+  const canRecord = useCanRecord();
+  const paidSoFar = (summary.interim_payments ?? []).length > 0;
   const closed = summary.status === 'closed';
   const count = closed ? summary.payments.filter((p) => p.amount_paise > 0 || p.paid_on).length : summary.transfers.length;
   const settled = summary.payments.filter(isSettled).length;
@@ -110,12 +120,21 @@ function Payments({ summary, onChanged }: { summary: MonthSummary; onChanged: ()
           <span className={`badge ${settled === count ? 'accent' : 'warn'}`}>{settled === count ? 'All settled' : `${settled}/${count} settled`}</span>
         )}
       </div>
+      {!closed && paidSoFar && count > 0 && <p className="tiny muted" style={{ marginTop: 0 }}>What's still owed, after the payments below.</p>}
       {count === 0 ? (
-        <p className="small muted">{summary.total_paise === 0 ? 'No expenses this month, so nothing to settle.' : 'Everyone paid exactly their share — nothing to settle. 🎉'}</p>
+        <p className="small muted">{summary.total_paise === 0 ? 'No expenses this month, so nothing to settle.'
+          : paidSoFar ? 'All paid up so far. 🎉' : 'Everyone paid exactly their share — nothing to settle. 🎉'}</p>
       ) : closed ? (
         summary.payments.map((p) => <PaymentRow key={p.id} p={p} summary={summary} onChanged={onChanged} />)
       ) : (
-        summary.transfers.map((t, i) => <TransferLine key={i} from={nameOf(t.from)} to={nameOf(t.to)} paise={t.amount_paise} />)
+        summary.transfers.map((t, i) => (
+          <TransferLine key={i} from={nameOf(t.from)} to={nameOf(t.to)} paise={t.amount_paise}>
+            {canRecord(t.from, t.to) && (
+              <button type="button" className="btn ghost sm" style={{ marginLeft: -8 }}
+                onClick={() => onRecord({ from: t.from, to: t.to, amountPaise: t.amount_paise })}>Record a payment</button>
+            )}
+          </TransferLine>
+        ))
       )}
     </section>
   );
@@ -207,6 +226,8 @@ function PaymentRow({ p, summary, onChanged, readOnly = false }: { p: Payment; s
 }
 
 function Breakdown({ summary }: { summary: MonthSummary }) {
+  // Payments made during the month show under each name; the balance already allows for them.
+  const settled = (summary.interim_payments ?? []).length > 0;
   return (
     <section className="card" aria-labelledby="bd-h">
       <div className="card-head">
@@ -223,7 +244,15 @@ function Breakdown({ summary }: { summary: MonthSummary }) {
           <tbody>
             {summary.people.map((p) => (
               <tr key={p.user_id}>
-                <td>{p.display_name}{!p.is_participant && <span className="tiny muted"> (not in split)</span>}</td>
+                <td>
+                  {p.display_name}{!p.is_participant && <span className="tiny muted"> (not in split)</span>}
+                  {settled && (p.sent_paise || p.received_paise) ? (
+                    <div className="tiny muted">
+                      {p.sent_paise ? `paid back ${formatPaise(p.sent_paise)}` : ''}{p.sent_paise && p.received_paise ? ' · ' : ''}
+                      {p.received_paise ? `received ${formatPaise(p.received_paise)}` : ''}
+                    </div>
+                  ) : null}
+                </td>
                 <td className="num">{formatPaise(p.paid_paise)}</td>
                 <td className="num">{formatPaise(p.share_paise)}</td>
                 <td className={`num ${p.balance_paise > 0 ? 'positive' : p.balance_paise < 0 ? 'negative' : ''}`}>
@@ -234,6 +263,7 @@ function Breakdown({ summary }: { summary: MonthSummary }) {
           </tbody>
         </table>
       )}
+      {settled && <p className="tiny muted" style={{ marginBottom: 0 }}>Balance is what's still owed after payments made during the month.</p>}
     </section>
   );
 }

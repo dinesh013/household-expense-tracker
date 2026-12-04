@@ -244,6 +244,7 @@ textarea.input { min-height: 80px; resize: vertical; }
 .people-table th:first-child, .people-table td:first-child { text-align: left; }
 .people-table td { text-align: right; padding: 10px 4px; border-top: 1px solid var(--border); white-space: nowrap; }
 .people-table td:first-child { white-space: normal; }
+@media (max-width: 420px) { .people-table { font-size: 0.8rem; } .people-table td, .people-table th { padding-left: 2px; padding-right: 2px; } }
 
 /* ---------- Chart ---------- */
 .chart { display: grid; gap: 16px; align-items: center; grid-template-columns: 140px minmax(0, 1fr); }
@@ -325,6 +326,8 @@ textarea.input { min-height: 80px; resize: vertical; }
 .person-table thead th { border-top: none; font-size: 0.75rem; color: var(--muted); font-weight: 600; }
 .person-table th:first-child { text-align: left; width: 46%; font-weight: 500; }
 .person-table tbody th .swatch { width: 10px; height: 10px; border-radius: 3px; flex: none; }
+
+.link-btn { border: none; background: none; padding: 0; font: inherit; color: var(--accent-strong); text-decoration: underline; cursor: pointer; }
 
 /* ---------- Uneven split ---------- */
 .split { border: 1px solid var(--border); border-radius: var(--radius-sm); padding: 10px 12px; margin: 0; display: grid; gap: 8px; min-width: 0; }

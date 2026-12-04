@@ -8,13 +8,17 @@
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --port 5174",
     "test": "vitest run",
-    "test:sql": "node tests/sql.test.mjs",
+    "test:sql": "node tests/sql.test.mjs && node tests/migrate.test.mjs",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.functions.json",
     "dev:fake": "vite --port 5174 --mode fake",
-    "fake-supabase": "node tests/fake-supabase.mjs"
+    "fake-supabase": "node tests/fake-supabase.mjs",
+    "migrate": "node scripts/migrate.mjs",
+    "migration:new": "node scripts/new-migration.mjs"
   },
   "dependencies": {
     "@supabase/supabase-js": "^2.119.0",
+    "drizzle-orm": "^0.45.4",
+    "postgres": "^4.2.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "react-router-dom": "^7.18.5"

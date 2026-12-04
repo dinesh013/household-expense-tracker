@@ -86,8 +86,24 @@ export interface Person {
   display_name: string;
   paid_paise: number;
   share_paise: number;
+  /** Still owed after payments made during the month: + gets back, − owes. */
   balance_paise: number;
   is_participant: boolean;
+  /** Paid to / received from others during the month (interim settlements). Missing before 0010. */
+  sent_paise?: number;
+  received_paise?: number;
+}
+
+/** A payment between two people recorded during a month, before it is closed. */
+export interface InterimPayment {
+  id: string;
+  from: string;
+  to: string;
+  amount_paise: number;
+  paid_on: string;
+  note: string | null;
+  recorded_by: string;
+  recorded_at: string;
 }
 
 export interface Transfer {
@@ -115,7 +131,9 @@ export interface MonthSummary {
   equal_split_paise?: number;
   participant_count: number;
   people: Person[];
+  /** What is still to pay, after interim payments. */
   transfers: Transfer[];
+  interim_payments?: InterimPayment[];
   payments: Payment[];
   computed_at: string;
   closed_at?: string;

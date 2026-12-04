@@ -18,6 +18,8 @@ Supabase (anon key + RLS). There is no app server. Business rules live in Postgr
   - `0009` `expenses.split` (`normalise_split` in `expenses_guard` → stores exact `paise`; `compute_settlement` = equal pool
     + split shares, adds `equal_split_paise`), `households.start_month` (existing = 2026-10-01; guard + `close_month`
     refuse earlier), `categories.monthly_budget`, `month_totals()`. Ends with a SELECT counting expenses before the start.
+  - `0010` `interim_payments` + `record_interim_payment` / `delete_interim_payment` (payer, receiver or Owner; not in closed
+    months). `compute_settlement` adds `sent_paise`/`received_paise`, balance = paid − share + sent − received, and `interim_payments`.
 - `supabase/functions/ai-insight/`: Edge Function (Deno). `index.ts` = IO; `insight.ts` = pure logic (prompt, tool schema,
   validation, pause_turn loop) shared with `tests/insight.test.ts` and the fake server. Typechecked via
   `tsconfig.functions.json` (`@anthropic-ai/sdk` is a devDependency for types; Deno resolves via `deno.json`).
@@ -39,6 +41,10 @@ Supabase (anon key + RLS). There is no app server. Business rules live in Postgr
 - **After any change run:** `npm run typecheck && npm test && npm run test:sql && npm run build`. All must be green.
 - Any new table needs RLS enabled, policies, and explicit grants in a **new** migration file. Don't edit
   applied migrations once a real project exists.
+- **New migration:** `npm run migration:new -- name` (adds the file + Drizzle journal entry). Production Vercel builds
+  run `scripts/migrate.mjs` first (needs server-only `DATABASE_URL`, Session pooler URI; never `VITE_`). `0001`–`0010`
+  were hand-run: `INITIAL` in `scripts/migrate-lib.mjs` baselines them by marker object. Never add later ones there.
+  `tests/migrate.test.mjs` runs the real migrator on PGlite (parameterless queries via `exec`, like postgres.js).
 - New client-callable functions must be `security definer set search_path = public`, check the caller's role
   themselves, and be added to the `grant execute` list. Internal helpers stay revoked.
 - Money: integer paise in settlement JSON (`*_paise`), `numeric(12,2)` in tables. Format only via `format.ts`.
@@ -66,6 +72,7 @@ Supabase (anon key + RLS). There is no app server. Business rules live in Postgr
 - (2026-11-30) Uneven split by % or ₹ per expense; equal stays the default. App starts October 2026 (nothing before).
   "Add another expense" rows start fresh (Groceries, today, signed-in payer). Dashboard: tap-to-filter, daily chart,
   6-month trend, Owner-set category budgets.
+- (2026-12-03) Interim settlements: record a payment during the month; it comes off what's still owed.
 - (2026-12-01) By person analysis; tap a selection again or anywhere outside the charts to clear it.
 - (2026-11-20) AI Insight: anyone in the household, 5/day/household. The user chose **no paid API for now**: the
   function is built but needs `ANTHROPIC_API_KEY` + deploy (README "AI Insight"); until then the card says it's off.
@@ -73,13 +80,13 @@ Supabase (anon key + RLS). There is no app server. Business rules live in Postgr
   web search max 3, server-side fallback "default".
 
 ## Status (2026-11-18)
-- Verified offline: 52 SQL scenario tests, 45 unit tests, build, and a browser walkthrough on the fake backend
+- Verified offline: 55 SQL scenario tests, 45 unit tests, build, and a browser walkthrough on the fake backend
   (link sign-up → join, reused link refused, link creation, mark paid → reopen → edit → re-close with carried mark).
 
 ## Status (2026-11-19): live
 - Running on a real Supabase project, hosted on Vercel. Vercel auto-deploys every push to `main`
   (GitHub `dinesh013/household-expense-tracker`). Env vars `VITE_SUPABASE_URL` / `VITE_SUPABASE_ANON_KEY` are set in Vercel.
-- The migrations are applied to the real project: **never edit `0001`–`0005`** (0005 applied 2026-11-19). `0006` applied 2026-11-19. `0007` + `0008` applied 2026-11-20. `0009` must be run in the SQL Editor before its frontend is pushed. Schema changes go in a new
+- The migrations are applied to the real project: **never edit `0001`–`0005`** (0005 applied 2026-11-19). `0006` applied 2026-11-19. `0007` + `0008` applied 2026-11-20. `0009` applied 2026-12-01. From `0010` on, the production build applies migrations (once `DATABASE_URL` is set in Vercel; until then, still the SQL Editor). Schema changes go in a new
   migration file, run in the Supabase SQL Editor **before** pushing frontend code that depends on it.
 - Vercel Hobby only deploys commits whose author email it can match to `dinesh013`. If a deploy shows
   "Blocked", check the commit email (`git log -1 --format=%ae`) is linked to that GitHub account.

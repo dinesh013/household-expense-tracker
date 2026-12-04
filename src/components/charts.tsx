@@ -130,12 +130,12 @@ export function BarChart({ bars, selected, onSelect, label, height = 120, cap }:
   );
 }
 
-export function TransferLine({ from, to, paise, children }: { from: string; to: string; paise: number; children?: React.ReactNode }) {
+export function TransferLine({ from, to, paise, children, verb = 'pays' }: { from: string; to: string; paise: number; children?: React.ReactNode; verb?: string }) {
   return (
     <div className="settle-line">
       <Avatar name={from} />
       <div className="grow" style={{ flex: 1, minWidth: 0 }}>
-        <div><strong>{from}</strong> pays <strong>{to}</strong></div>
+        <div><strong>{from}</strong> {verb} <strong>{to}</strong></div>
         {children}
       </div>
       <span className="settle-arrow" style={{ width: 18, height: 18, display: 'inline-flex' }} aria-hidden="true">{Icon.arrow}</span>

@@ -711,5 +711,72 @@ await check('category budgets: Owner sets them, Members cannot', async () => {
   eq(Number((await one('select monthly_budget from public.categories where id = $1', [catId])).monthly_budget), 8000, 'budget kept');
 });
 
+console.log('\nInterim settlements');
+const recordPay = (from, to, amount, paidOn = today, y = ty, m = tm, note = null) =>
+  rpc('record_interim_payment', hid, y, m, from.id, to.id, amount, paidOn, note);
+const balanceOf = (s, uid) => s.people.find((p) => p.user_id === uid)?.balance_paise ?? 0;
+const owed = (s, from, to) => s.transfers.filter((t) => t.from === from && t.to === to).reduce((a, t) => a + t.amount_paise, 0);
+
+await check('a payment made mid-month reduces what is still owed', async () => {
+  await as(arun);
+  const before = await rpc('get_month_summary', hid, ty, tm);
+  const debtor = before.transfers[0];
+  assert(debtor, 'someone owes someone this month');
+  const from = { id: debtor.from }; const to = { id: debtor.to };
+  await as(debtor.from === late.id ? late : arun);
+  await recordPay(from, to, '100.00', today, ty, tm, 'UPI');
+  await as(arun);
+  const after = await rpc('get_month_summary', hid, ty, tm);
+  eq(owed(after, debtor.from, debtor.to), owed(before, debtor.from, debtor.to) - 10000, 'still owed drops by ₹100');
+  eq(balanceOf(after, debtor.from) - balanceOf(before, debtor.from), 10000, 'payer balance up');
+  eq(balanceOf(after, debtor.to) - balanceOf(before, debtor.to), -10000, 'receiver balance down');
+  eq(after.total_paise, before.total_paise, 'spending unchanged');
+  eq(after.people.reduce((a, p) => a + p.balance_paise, 0), 0, 'balances still net to zero');
+  const ip = after.interim_payments.at(-1);
+  eq([ip.from, ip.to, ip.amount_paise, ip.note], [debtor.from, debtor.to, 10000, 'UPI'], 'listed with the month');
+  eq(after.people.find((p) => p.user_id === debtor.from).sent_paise, 10000, 'sent_paise');
+});
+
+await check('who can record an interim payment, and what is checked', async () => {
+  await as(vik); // a Viewer, not part of the payment
+  await expectError(() => recordPay(late, arun, '50'), /Only the payer, the receiver or the Owner/);
+  await as(arun);
+  await expectError(() => recordPay(vik, arun, '50'), /Owners or Members/);
+  await expectError(() => recordPay(arun, arun, '50'), /two different people/);
+  await expectError(() => recordPay(late, arun, '0'), /amount between/);
+  await expectError(() => recordPay(late, arun, '10.555'), /amount between/);
+  await expectError(() => recordPay(late, arun, '50', tomorrow), /Paid date/);
+  const [ny, nm] = [tm === 12 ? ty + 1 : ty, tm === 12 ? 1 : tm + 1];
+  await expectError(() => recordPay(late, arun, '50', today, ny, nm), /hasn't started/);
+  await as(outsider);
+  await expectError(() => recordPay(late, arun, '50'), /not a member/);
+  await as(late); // the payer can record it, and so can the Owner for someone else
+  const id = await recordPay(late, arun, '25.50');
+  await as(arun);
+  const id2 = await recordPay(late, arun, '10');
+  await as(late);
+  await expectError(() => rpc('delete_interim_payment', id2), /Only whoever recorded it, or the Owner/);
+  await rpc('delete_interim_payment', id);
+  await as(arun);
+  await rpc('delete_interim_payment', id2);
+  await expectError(() => db.query("insert into public.interim_payments (household_id, year, month, from_user, to_user, amount, paid_on, recorded_by) values ($1, $2, $3, $4, $5, 1, $6, $4)", [hid, ty, tm, late.id, arun.id, today]), /permission denied/);
+});
+
+await check('closing a month settles what is left after interim payments; closed months are locked', async () => {
+  await as(arun);
+  await rpc('reopen_month', hid, prevY, prevM);
+  const open = await rpc('get_month_summary', hid, prevY, prevM);
+  const t = open.transfers[0];
+  assert(t && t.amount_paise > 5000, 'something is owed last month');
+  await recordPay({ id: t.from }, { id: t.to }, '50.00', prevDate, prevY, prevM);
+  await rpc('close_month', hid, prevY, prevM);
+  const closed = await rpc('get_month_summary', hid, prevY, prevM);
+  const row = closed.payments.find((p) => p.from === t.from && p.to === t.to);
+  eq(row.amount_paise, t.amount_paise - 5000, 'final payment is what is left');
+  eq(closed.interim_payments.length, 1, 'interim payment kept in the closed snapshot');
+  await expectError(() => recordPay({ id: t.from }, { id: t.to }, '1', prevDate, prevY, prevM), /month is closed/);
+  await expectError(() => rpc('delete_interim_payment', closed.interim_payments[0].id), /month is closed/);
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);
