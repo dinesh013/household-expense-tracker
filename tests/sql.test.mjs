@@ -778,5 +778,35 @@ await check('closing a month settles what is left after interim payments; closed
   await expectError(() => rpc('delete_interim_payment', closed.interim_payments[0].id), /month is closed/);
 });
 
+console.log('\nReceipt scans');
+await check('20 scans a day per household for Owner and Members; failures don\'t count; Viewers and outsiders refused', async () => {
+  await service();
+  await db.query('delete from public.receipt_scans');
+  await as(vik);
+  await expectError(() => rpc('claim_receipt_scan', hid), /Only the Owner and Members/);
+  await as(late);
+  const ids = [];
+  for (let i = 0; i < 20; i++) ids.push(await rpc('claim_receipt_scan', hid));
+  await expectError(() => rpc('claim_receipt_scan', hid), /today's 20 receipt scans/);
+  await as(arun);
+  await expectError(() => rpc('complete_receipt_scan', ids[0], 3, null), /can no longer be updated/);
+  await as(late);
+  await rpc('complete_receipt_scan', ids[0], null, 'The free AI is busy');
+  const again = await rpc('claim_receipt_scan', hid);
+  await rpc('complete_receipt_scan', again, 9999, null);
+  await expectError(() => rpc('complete_receipt_scan', again, 1, null), /can no longer be updated/);
+  eq(await one('select status, item_count, error from public.receipt_scans where id = $1', [again]), { status: 'done', item_count: 500, error: null }, 'clamped count');
+  eq(await one('select status, item_count, error from public.receipt_scans where id = $1', [ids[0]]), { status: 'failed', item_count: null, error: 'The free AI is busy' }, 'failure');
+  eq(await rpc('receipt_scans_used_today', hid), 20, 'pending + done count, failed does not');
+  await as(vik);
+  eq(await rpc('receipt_scans_used_today', hid), 20, 'Viewers can see the count');
+  await as(outsider);
+  await expectError(() => rpc('claim_receipt_scan', hid), /Only the Owner and Members/);
+  eq((await one('select count(*)::int as n from public.receipt_scans')).n, 0, 'outsider reads nothing');
+  eq(await rpc('receipt_scans_used_today', hid), 0, 'outsider gets no count');
+  await service();
+  await db.query('delete from public.receipt_scans');
+});
+
 console.log(`\n${passed} passed, ${failed} failed`);
 process.exit(failed ? 1 : 0);

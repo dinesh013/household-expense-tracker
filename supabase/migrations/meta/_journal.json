@@ -71,6 +71,13 @@
       "when": 1796256600000,
       "tag": "20261203000010_interim_payments",
       "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1796542801180,
+      "tag": "20261206074001_receipt_scans",
+      "breakpoints": true
     }
   ]
 }

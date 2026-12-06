@@ -13,7 +13,7 @@ final settlement is frozen and the month's expenses are locked.
 | Screen | What it does |
 | --- | --- |
 | **Dashboard** (`/`) | Month selector, total spent, each person's paid/share/balance, interim (or final) settlement, category donut with **budget bars**, **daily spending** bars, a **6-month trend**, **AI Insight** (optional, see below), and an expense list grouped by day with search and person/category filters. **By person**: everyone's paid vs share, or one person's month (paid, share, balance, share by category, what they logged, and their share over 6 months). **Interactive:** tap a category, a day or a person to filter the list; tap it again, or anywhere outside the charts, to clear; tap a month in a trend to open it. Floating **Add expense** button. The Owner sees a banner when change requests are waiting. |
-| **Add expenses** | One expense, or several in one save (**Add another expense**, up to 20). Every row starts fresh: Groceries, today, paid by you. Each row can be split **Equally** (default), **By %** or **By ₹**. Blank extra rows are skipped; if any row is invalid nothing is saved. Owner and Members. |
+| **Add expenses** | **Read a receipt** (optional, see AI features): snap a bill or add order screenshots and the AI fills in the rows for you to check. One expense, or several in one save (**Add another expense**, up to 20). Every row starts fresh: Groceries, today, paid by you. Each row can be split **Equally** (default), **By %** or **By ₹**. Blank extra rows are skipped; if any row is invalid nothing is saved. Owner and Members. |
 | **Expense** (`/expenses/:id`) | Amount, description, category, date, paid by, optional note. Shows **Logged by** and **Paid by** separately, plus the edit history. **Only the Owner edits or deletes.** Members see it read-only with **Request a change** (correct the fields + reason) and **Request deletion**; the Owner approves or rejects right there. Read-only for Viewers and closed months. |
 | **Settlement** (`/settlement`) | Who pays whom, **Record a payment** made during the month (interim settlement: it comes off what's still owed), a per-person breakdown, **Mark as paid** (with date) on the final settlement, and Owner-only **Close** / **Reopen**. |
 | **Settings** | **Access** (create/share invite links, set roles, remove, pending links), **Categories** (Owner adds, renames, reorders and deletes, and sets optional **monthly budgets**), **Activity** (change requests waiting for the Owner and recent decisions, then the audit log: who added, edited or deleted which expense and when, with the amount and date; filter by person and type; everyone in the household can see it), **Profile** (name, household name, sign out, leave). |
@@ -65,19 +65,20 @@ npm run dev:fake        # terminal 2: http://localhost:5174
 
 Seed accounts: `arun@` (Owner), `priya@` (Member), `vik@` (Viewer) and `newbie@` (not in a household yet), all
 `@example.com`. The server prints a ready-to-use invite link on start-up. The shared password is `SEED_PASSWORD` in that file. Data resets on restart. Tokens are
-unsigned, so never expose this server.
+unsigned, so never expose this server. The AI features answer with canned samples (no API calls); run the server
+with `FAKE_AI=off` to see the "not switched on" state, or `FAKE_SCAN=fail` for a receipt the AI can't read.
 
 ## Tests
 
 ```bash
 npm test              # unit tests: ₹ formatting, amount parsing, validation, IST month maths,
-                      # change requests, AI Insight logic (with a fake Claude client, no API calls)
-npm run test:sql      # 55 scenario tests against the real migrations: RLS, roles, validation,
+                      # change requests, AI Insight + receipt logic (with a fake AI client, no API calls)
+npm run test:sql      # 56 scenario tests against the real migrations: RLS, roles, validation,
                       # settlement maths, close/lock/reopen, kept Paid marks, invite links, activity log,
-                      # Members add-only + change requests, AI Insight daily limit,
+                      # Members add-only + change requests, AI Insight and receipt-scan daily limits,
                       # uneven splits (exact paise), start month, budgets, month totals, interim payments
                       # + 6 automatic-migration tests (Drizzle: fresh, hand-made, partial, new, failing)
-npm run typecheck     # the app and the Edge Function
+npm run typecheck     # the app and the Edge Functions
 npm run build
 ```
 
@@ -144,33 +145,57 @@ month. The Owner can **reopen** a month to fix something and **close** it again 
 kept**: on re-close each mark is matched to the same payer → receiver pair with the amount actually paid. If the
 new figure differs, the app shows what is still to pay or what should be returned.
 
-## AI Insight (optional)
+## AI features (optional, free API)
 
-The **✨ AI Insight** card on the dashboard names the category you overspend on most this month, gives 2–3 short
-tips, and ends with a light-hearted line comparing you with a typical Velachery (Chennai) household. A Supabase
-Edge Function (`supabase/functions/ai-insight`) calls Claude (`claude-opus-5-5`, low effort) with live web search
-for current Chennai figures. Until it is set up, the card says *"AI Insight isn't switched on yet"*.
+Two features use an AI model through **OpenRouter's free models**. Both stay off until the Owner sets them up; until
+then they say *"isn't switched on yet"* and everything else works as normal.
 
-- **Who:** anyone in the household, up to **5 a day per household** (IST), enforced in the database. The latest
-  insight for the month is shown to everyone.
-- **What is sent:** this month's and the last 3 months' category totals, the month, and how many people share
-  them. No names, emails, descriptions or notes.
-- **Cost:** pay-as-you-go on your Anthropic account, roughly US$0.05–0.15 per insight with web search
-  (an estimate: check your usage page after the first few). Set a monthly spend limit in the Anthropic Console.
-- If the model declines a request, server-side fallback (`fallbacks: "default"`) retries it on another model.
+- **✨ AI Insight** (dashboard): the category you overspend on most this month, 2–3 short tips, and a light-hearted
+  line comparing you with a typical Velachery (Chennai) household. Free models have no web search, so the local
+  figures are the model's rough estimates, and the card says so.
+  - Anyone in the household, up to **5 a day per household** (IST). The latest insight for the month is shown to everyone.
+  - Sends only category totals (this month and the last 3), the month, and how many people share them. No names or notes.
+- **🧾 Read a receipt** (Add expense): take a photo of a bill (phones open the camera) or add up to 4 screenshots of
+  one order. The AI reads the products and prices; the app groups them into **one row per category** (items listed
+  in each row's note), shares delivery fees and discounts across the rows so they add up to what was paid, and
+  warns if that doesn't match the total on the receipt. The rows land in the form, paid by whoever is adding,
+  dated from the receipt. **Nothing is saved until the person checks the rows and taps Save**, so they can
+  change the payer, split, category or amounts first.
+  - Owners and Members only, up to **20 scans a day per household**. Failed scans don't count.
+  - Images are shrunk in the browser (about 1600px JPEG), sent to the AI once, and **never stored**. Only a usage
+    record (who, when, how many items) is kept, for the daily limit.
 
-To switch it on:
+Both Edge Functions (`supabase/functions/ai-insight`, `supabase/functions/receipt-scan`) call any OpenAI-compatible
+chat API through `supabase/functions/_shared/chat.ts`, OpenRouter by default, so switching provider later is just a
+change of secrets.
 
-1. Run migrations `0007` and `0008` (above) if you haven't.
-2. Create an API key at <https://console.anthropic.com> (Settings → API keys) and set a spend limit.
-3. Supabase Dashboard → **Edge Functions → Secrets**: add `ANTHROPIC_API_KEY`. Optionally add `ALLOWED_ORIGIN`
-   with your Vercel URL (e.g. `https://your-app.vercel.app`) to accept calls only from the app.
-4. Deploy the function from the project folder (needs the Supabase CLI login once):
+To switch them on:
+
+1. Make sure the latest migrations are applied (production deploys do this automatically; `0011` adds the scan limit).
+2. Create a free account at <https://openrouter.ai>, then **Keys → Create key**. You can give the key a credit
+   limit of 0 so it can only ever use free models.
+3. Pick a free model that **accepts images** (receipt reading needs it): <https://openrouter.ai/models>, filter
+   *Prices: Free* and *Input modalities: Image*, and copy its id (it ends in `:free`). Free models come and go,
+   so check it is still listed when you set it up. You can give two or three ids, comma-separated: OpenRouter
+   tries the next one when the first is busy.
+4. Supabase Dashboard → **Edge Functions → Secrets**, add:
+   - `AI_API_KEY`: the OpenRouter key.
+   - `AI_MODEL`: the model id(s) from step 3.
+   - Optional: `APP_URL` (your Vercel URL, shown in OpenRouter's activity page) and `ALLOWED_ORIGIN` (the same
+     URL, to accept calls only from the app).
+5. Deploy both functions from the project folder (needs the Supabase CLI login once):
    ```bash
    npx supabase login
    npx supabase functions deploy ai-insight --project-ref <your-project-ref>
+   npx supabase functions deploy receipt-scan --project-ref <your-project-ref>
    ```
-   The project ref is the `xxxx` in `https://xxxx.supabase.co`. Never put the API key in `.env` or the frontend.
+   The project ref is the `xxxx` in `https://xxxx.supabase.co`. Never put the API key in `.env`, Vercel or the frontend.
+
+**Free-tier limits and privacy (check OpenRouter's current terms):** free models have a small daily request cap per
+OpenRouter account (about 50 a day without credit at the time of writing), shared by both features. When it runs
+out, the app says the free AI is busy and you add expenses by hand. Some free models are served by providers that
+may log or train on what you send; if OpenRouter refuses free models with a data-policy error, its **Privacy**
+settings control this. Receipts can show an address, phone number or card digits: crop them out if that matters.
 
 ## Security
 
@@ -179,9 +204,11 @@ To switch it on:
 - **Members add, never edit or delete.** Editing and deleting expenses is Owner-only in RLS, so a Member's direct
   API call changes nothing. Members raise a change request instead; only the Owner can approve (which applies it,
   through the same validation and closed-month lock) or reject it (with a reason).
-- **AI Insight** runs with the caller's own login, so it reads only data RLS allows. The API key lives only in
-  Supabase's Edge Function secrets. Source links are limited to `https://` URLs. A household member could save an
-  insight text of their own via the RPC; it is always shown with their name.
+- **AI features** run with the caller's own login, so they read only data RLS allows. The API key lives only in
+  Supabase's Edge Function secrets. A household member could save an insight text of their own via the RPC; it is
+  always shown with their name. Receipt scans only suggest rows: saving them is a normal expense insert with all the
+  usual checks. Receipt images are never stored, the function accepts only 1–4 JPEG/PNG/WebP data URLs of limited
+  size, and the prompt treats text in the image as data, not instructions.
 - **Owner-only (admin) actions:** create/cancel invite links, change roles, remove people, add/rename/reorder/delete categories,
   edit/delete expenses, approve/reject change requests,
   rename the household, and close/reopen months. Each goes through a `security definer` RPC or an RLS policy

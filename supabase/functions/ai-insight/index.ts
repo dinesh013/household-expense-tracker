@@ -1,9 +1,9 @@
 // Supabase Edge Function: POST { household_id, year, month } -> { id, content: Insight }.
 // Runs with the caller's own login (their JWT), so RLS decides what data it can read.
-// Needs the secret ANTHROPIC_API_KEY (Supabase → Edge Functions → Secrets). Without it, it answers
+// Needs the secrets AI_API_KEY and AI_MODEL (see _shared/chat.ts). Without them it answers
 // 503 { code: "not_configured" } and the app shows "AI Insight isn't switched on yet".
-import Anthropic from '@anthropic-ai/sdk';
 import { createClient } from '@supabase/supabase-js';
+import { AiError, aiConfig, chatJson } from '../_shared/chat.ts';
 import { dataRange, generateInsight, InsightError, summarise, type Ym } from './insight.ts';
 
 const CORS = {
@@ -19,24 +19,16 @@ const fail = (status: number, code: string, message: string) => json(status, { c
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const istToday = () => new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Kolkata' }).format(new Date());
 
-/** What to tell the person when the Claude call fails. Details go to the function log only. */
-function friendly(err: unknown): string {
-  if (err instanceof InsightError) return err.message;
-  if (err instanceof Anthropic.AuthenticationError || err instanceof Anthropic.PermissionDeniedError) {
-    return 'The AI key was rejected. The Owner needs to check the ANTHROPIC_API_KEY secret.';
-  }
-  if (err instanceof Anthropic.RateLimitError) return 'The AI is busy right now. Try again in a minute.';
-  if (err instanceof Anthropic.APIConnectionError) return "Couldn't reach the AI service. Try again.";
-  if (err instanceof Anthropic.APIError && (err.status ?? 0) >= 500) return 'The AI service had a problem. Try again shortly.';
-  return 'Something went wrong while writing the insight.';
-}
+/** What to tell the person when the AI call fails. Details go to the function log only. */
+const friendly = (err: unknown) =>
+  err instanceof InsightError || err instanceof AiError ? err.message : 'Something went wrong while writing the insight.';
 
 Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
   if (req.method !== 'POST') return fail(405, 'method', 'Use POST.');
 
-  const apiKey = Deno.env.get('ANTHROPIC_API_KEY');
-  if (!apiKey) return fail(503, 'not_configured', "AI Insight isn't switched on yet. The Owner needs to add an Anthropic API key.");
+  const ai = aiConfig((k) => Deno.env.get(k));
+  if (!ai) return fail(503, 'not_configured', "AI Insight isn't switched on yet. The Owner needs to add the AI key.");
 
   const auth = req.headers.get('Authorization');
   if (!auth?.startsWith('Bearer ')) return fail(401, 'auth', 'Please sign in again.');
@@ -77,9 +69,8 @@ Deno.serve(async (req) => {
     const input = summarise(exps.data, cats.data, ym, people.count ?? 1, istToday());
     if (input.categories.every((c) => c.this_month === 0)) throw new InsightError('Add a few expenses for this month first.');
 
-    // Prices are per token; only category totals, the month and the head-count are sent. No names or notes.
-    const anthropic = new Anthropic({ apiKey, timeout: 120_000, maxRetries: 1 });
-    const insight = await generateInsight((params) => anthropic.beta.messages.create(params), input);
+    // Only category totals, the month and the head-count are sent. No names or notes.
+    const insight = await generateInsight((system, user) => chatJson(ai, { system, user, maxTokens: 2000, title: 'Household AI Insight' }), input);
 
     const saved = await db.rpc('complete_ai_insight', { p_id: insightId, p_content: insight, p_error: null });
     if (saved.error) throw new Error(`save failed: ${saved.error.message}`);

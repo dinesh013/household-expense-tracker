@@ -19,6 +19,8 @@ async function check(name, fn) {
 const stub = readFileSync(new URL('./supabase_stub.sql', import.meta.url), 'utf8');
 const sqlFiles = readdirSync(MIGRATIONS_FOLDER).filter((f) => f.endsWith('.sql')).sort();
 const tags = sqlFiles.map((f) => f.replace(/\.sql$/, ''));
+// What production had before automatic migrations: the INITIAL ones run by hand, nothing later.
+const handRun = tags.slice(0, INITIAL.length);
 
 /**
  * In production Drizzle runs each migration through postgres.js, which sends a query without parameters as a
@@ -83,28 +85,29 @@ await check('fresh database: every migration is applied, a second run changes no
   const pg = await database();
   eq(await migrateAll(pg), [], 'nothing to baseline');
   eq(await applied(pg), tags.length, 'all recorded');
-  assert(await exists(pg, 'public.interim_payments'), 'latest tables exist');
+  assert(await exists(pg, 'public.receipt_scans'), 'latest tables exist');
   await migrateAll(pg);
   eq(await applied(pg), tags.length, 'unchanged');
 });
 
-await check('live-style database (everything run by hand): marked as applied, nothing re-run', async () => {
-  const pg = await database(tags);
+await check('live-style database (0001–0010 run by hand): those marked as applied, only later ones run', async () => {
+  const pg = await database(handRun);
   await pg.exec("insert into auth.users (id, email) values ('11111111-1111-1111-1111-111111111111', 'a@example.com')");
-  eq(await migrateAll(pg), tags, 'all baselined');
+  eq(await migrateAll(pg), handRun, 'hand-run ones baselined');
   eq(await applied(pg), tags.length, 'recorded once');
+  assert(await exists(pg, 'public.receipt_scans'), 'later migrations applied');
   eq((await pg.query('select count(*)::int as n from public.profiles')).rows[0].n, 1, 'data untouched');
 });
 
-await check('database with 0001–0009 run by hand gets only 0010 applied', async () => {
+await check('database with 0001–0009 run by hand gets 0010 and everything after applied', async () => {
   const pg = await database(tags.slice(0, 9));
   eq(await migrateAll(pg), tags.slice(0, 9), 'first nine baselined');
-  eq(await applied(pg), 10, 'interim payments applied');
+  eq(await applied(pg), tags.length, 'the rest applied');
   assert(await exists(pg, 'public.interim_payments'), 'interim_payments created');
 });
 
 await check('a new migration is applied on the next run', async () => {
-  const pg = await database(tags);
+  const pg = await database(handRun);
   await migrateAll(pg);
   const dir = folderWith('add_widgets', 'create table public.widgets (id int primary key);\ncomment on table public.widgets is $$test$$;');
   await migrateAll(pg, dir);
@@ -113,7 +116,7 @@ await check('a new migration is applied on the next run', async () => {
 });
 
 await check('a failing migration changes nothing (one transaction)', async () => {
-  const pg = await database(tags);
+  const pg = await database(handRun);
   await migrateAll(pg);
   const dir = folderWith('broken', 'create table public.half_done (id int);\nselect * from no_such_table;');
   let threw = false;

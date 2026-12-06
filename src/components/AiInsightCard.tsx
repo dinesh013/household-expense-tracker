@@ -1,31 +1,13 @@
 import { useCallback, useEffect, useState } from 'react';
-import { FunctionsFetchError, FunctionsHttpError, FunctionsRelayError } from '@supabase/supabase-js';
 import { supabase } from '../lib/supabase';
 import { errorText, must, rpc } from '../lib/api';
+import { functionError } from '../lib/functions';
 import { useApp } from '../lib/session';
 import { dateTimeLabel, type YearMonth } from '../lib/format';
 import type { AiInsight, InsightContent } from '../lib/types';
 
 /** Matches ai_insight_daily_limit() in the database. */
 export const AI_DAILY_LIMIT = 5;
-
-/** Why the Edge Function said no, from its JSON body ({ code, message }). */
-async function functionError(err: unknown): Promise<{ code: string; message: string }> {
-  if (err instanceof FunctionsHttpError) {
-    const res = err.context as Response;
-    // 404: the function was never deployed. Same as "not switched on".
-    if (res.status === 404) return { code: 'not_configured', message: '' };
-    try {
-      const body = await res.json();
-      if (body && typeof body.message === 'string') return { code: String(body.code ?? ''), message: body.message };
-    } catch { /* fall through */ }
-    return { code: '', message: 'AI Insight failed. Try again in a minute.' };
-  }
-  if (err instanceof FunctionsFetchError || err instanceof FunctionsRelayError) {
-    return { code: '', message: "Couldn't reach AI Insight. Check your connection, or ask the Owner whether it has been set up." };
-  }
-  return { code: '', message: errorText(err) };
-}
 
 /**
  * "AI Insight": the most overspent category this month, 2–3 tips, and a light-hearted comparison with
@@ -63,7 +45,7 @@ export function AiInsightCard({ ym }: { ym: YearMonth }) {
     try {
       const { error: err } = await supabase.functions.invoke('ai-insight', { body: { household_id: hid, year: ym.year, month: ym.month } });
       if (err) {
-        const f = await functionError(err);
+        const f = await functionError(err, 'AI Insight');
         if (f.code === 'not_configured') setOff(true);
         else setError(f.message);
       }
@@ -102,19 +84,19 @@ export function AiInsightCard({ ym }: { ym: YearMonth }) {
         <p className="small muted">Find the category you're overspending on, with quick tips and a comparison with typical Velachery homes.</p>
       )}
 
-      {off && <div className="alert info">AI Insight isn't switched on yet. The Owner needs to add an Anthropic API key (see the README).</div>}
+      {off && <div className="alert info">AI Insight isn't switched on yet. The Owner needs to add the AI key (see the README).</div>}
       {error && <div className="alert error" role="alert">{error}</div>}
 
       {!off && (
         <div className="row wrap">
           <button type="button" className="btn secondary" disabled={busy || left === 0} onClick={generate}>
-            {busy ? 'Checking Chennai prices…' : c ? 'New insight' : 'Get AI Insight'}
+            {busy ? 'Comparing with Chennai homes…' : c ? 'New insight' : 'Get AI Insight'}
           </button>
           {busy && <span className="tiny muted">This can take up to a minute.</span>}
           {left === 0 && !busy && <span className="tiny muted">Daily limit reached. Try again tomorrow.</span>}
         </div>
       )}
-      <p className="tiny muted">Sends only this month's category totals and how many people share them (no names or notes) to Claude, Anthropic's AI.</p>
+      <p className="tiny muted">Sends only this month's category totals and how many people share them (no names or notes) to a free AI model. Local figures are the AI's rough estimates, not a live search.</p>
     </section>
   );
 }

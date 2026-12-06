@@ -193,3 +193,14 @@ export interface AiInsight {
   created_by: string;
   created_at: string;
 }
+
+/** What the receipt-scan Edge Function returns: suggested rows, nothing saved yet. Mirrors supabase/functions/receipt-scan/receipt.ts. */
+export interface ScanResult {
+  merchant: string | null;
+  date: string | null;
+  total_paid_paise: number | null;
+  rows_total_paise: number;
+  item_count: number;
+  rows: { category_id: string; amount: string; description: string; note: string; items: number }[];
+  warnings: string[];
+}

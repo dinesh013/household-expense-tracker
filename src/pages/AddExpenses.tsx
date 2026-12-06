@@ -4,9 +4,12 @@ import { supabase } from '../lib/supabase';
 import { errorText, must } from '../lib/api';
 import { activePayers, useApp } from '../lib/session';
 import { compareMonths, currentMonth, formatPaise, istToday, monthKey, type ExpenseInput } from '../lib/format';
-import { blankRow, freshDefaults, MAX_ROWS, rowsTotalPaise, validateRows, type Row, type RowErrors } from '../lib/expenseRows';
+import { blankRow, freshDefaults, isBlank, MAX_ROWS, rowsTotalPaise, validateRows, type Row, type RowErrors } from '../lib/expenseRows';
+import { mergeRows, receiptDate, rowsFromScan } from '../lib/receipt';
+import type { ScanResult } from '../lib/types';
 import type { SplitDraft } from '../lib/split';
 import { SplitEditor } from '../components/SplitEditor';
+import { ReceiptScanner } from '../components/ReceiptScanner';
 import { Icon, useToast } from '../components/ui';
 
 /** Add one expense, or several in one save (e.g. a whole shopping trip). Owner and Members only. */
@@ -28,6 +31,7 @@ export default function AddExpenses() {
   const [errors, setErrors] = useState<RowErrors[]>([{}]);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [scanned, setScanned] = useState<{ text: string; warnings: string[] } | null>(null);
   const focusKey = useRef<number | null>(null);
 
   // Make sure someone who joined since the app loaded is offered under "Paid by".
@@ -71,6 +75,30 @@ export default function AddExpenses() {
     setErrors((es) => es.filter((_, j) => j !== i));
   }
 
+  /** Rows suggested by "Read a receipt" replace untouched rows; anything typed in already stays. */
+  function addScanned(result: ScanResult) {
+    const when = receiptDate(result.date, today, start);
+    const fresh = rowsFromScan(result, { ...freshDefaults(categories, today, profile?.id, payers.map((m) => m.user_id)), date: when.date }, categories.map((c) => c.id));
+    const merged = mergeRows(rows, fresh, isBlank);
+    setRows(merged.rows);
+    setErrors(merged.rows.map(() => ({})));
+    setError(null);
+    const n = result.rows.length;
+    const from = result.merchant ? ` from ${result.merchant}` : '';
+    setScanned({
+      text: `Read ${result.item_count} ${result.item_count === 1 ? 'item' : 'items'}${from} into ${n} ${n === 1 ? 'expense' : 'expenses'} (${formatPaise(result.rows_total_paise)}). `
+        + 'Nothing is saved yet: check each one, change who paid if needed, then tap Save.',
+      warnings: [
+        ...result.warnings,
+        ...(when.note ? [when.note] : []),
+        ...(merged.dropped ? [`Only ${n - merged.dropped} of the ${n} fitted (${MAX_ROWS} expenses per save). Save these, then read the receipt again for the rest.`] : []),
+      ],
+    });
+    // Take the person to the first suggested row.
+    const first = merged.rows.find((r) => r.fromReceipt);
+    if (first) setTimeout(() => document.getElementById(`amount-${first.key}`)?.closest('section')?.scrollIntoView({ block: 'start', behavior: 'smooth' }), 0);
+  }
+
   async function submit(e: FormEvent) {
     e.preventDefault();
     setError(null);
@@ -112,6 +140,14 @@ export default function AddExpenses() {
         <div className="alert info">You have view-only access.</div>
       ) : (
         <form className="stack" onSubmit={submit} noValidate>
+          <ReceiptScanner onResult={addScanned} />
+
+          {scanned && (
+            <div className="alert info stack-sm" role="status">
+              <span>{scanned.text}</span>
+              {scanned.warnings.length > 0 && <ul className="receipt-warnings">{scanned.warnings.map((w) => <li key={w}>{w}</li>)}</ul>}
+            </div>
+          )}
           {error && <div className="alert error" role="alert">{error}</div>}
 
           {rows.map((r, i) => (
@@ -160,10 +196,10 @@ function RowCard({ row, index, many, errors, today, start, payers, onChange, onS
 
   return (
     <section className="card form-grid" aria-label={many ? `Expense ${index + 1}` : 'Expense'}>
-      {many && (
+      {(many || row.fromReceipt) && (
         <div className="card-head">
-          <h2>Expense {index + 1}</h2>
-          <button type="button" className="icon-btn sm" onClick={onRemove} aria-label={`Remove expense ${index + 1}`}>{Icon.close}</button>
+          <h2>{many ? `Expense ${index + 1}` : 'Expense'}{row.fromReceipt && <> <span className="badge accent">From receipt</span></>}</h2>
+          {many && <button type="button" className="icon-btn sm" onClick={onRemove} aria-label={`Remove expense ${index + 1}`}>{Icon.close}</button>}
         </div>
       )}
       <div className={many ? 'form-grid two' : 'form-grid'}>

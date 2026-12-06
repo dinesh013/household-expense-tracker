@@ -20,15 +20,25 @@ Supabase (anon key + RLS). There is no app server. Business rules live in Postgr
     refuse earlier), `categories.monthly_budget`, `month_totals()`. Ends with a SELECT counting expenses before the start.
   - `0010` `interim_payments` + `record_interim_payment` / `delete_interim_payment` (payer, receiver or Owner; not in closed
     months). `compute_settlement` adds `sent_paise`/`received_paise`, balance = paid − share + sent − received, and `interim_payments`.
-- `supabase/functions/ai-insight/`: Edge Function (Deno). `index.ts` = IO; `insight.ts` = pure logic (prompt, tool schema,
-  validation, pause_turn loop) shared with `tests/insight.test.ts` and the fake server. Typechecked via
-  `tsconfig.functions.json` (`@anthropic-ai/sdk` is a devDependency for types; Deno resolves via `deno.json`).
+  - `0011` (`20261206074001_receipt_scans`, first one applied by the migrator) `receipt_scans` usage log +
+    `claim_receipt_scan` (Owner/Member, 20/day/household IST) / `complete_receipt_scan` / `receipt_scans_used_today`.
+- `supabase/functions/_shared/chat.ts`: one OpenAI-compatible chat client (plain fetch, OpenRouter by default) used by both
+  functions: `aiConfig` (secrets `AI_API_KEY`, `AI_MODEL` = comma-separated fallbacks, optional `AI_BASE_URL`, `APP_URL`),
+  `chatJson` (JSON mode, tolerant parse of fenced/`<think>` replies, one retry, `AiError` with friendly messages).
+- `supabase/functions/ai-insight/`: Edge Function (Deno). `index.ts` = IO; `insight.ts` = pure logic (prompt, validation)
+  shared with `tests/insight.test.ts` and the fake server. No web search: figures are the model's rough estimates.
+- `supabase/functions/receipt-scan/`: `index.ts` = IO (claim → AI → complete); `receipt.ts` = pure logic: prompt, `validateScan`,
+  `groupRows` (one row per category, fees/discounts spread exactly, whole rupees when they're whole, total-mismatch warning),
+  `checkImages` (1–4 JPEG/PNG/WebP data URLs). Shared with `tests/receipt.test.ts` and the fake server. Functions are typechecked
+  via `tsconfig.functions.json`; Deno resolves imports via each `deno.json`.
 - `src/lib/`: `supabase.ts` client, `session.tsx` (auth + household context: `useApp()`), `useMonth.ts`
   (month from `?m=YYYY-MM` + summary/expenses), `format.ts` (₹ en-IN formatting, amount parsing, client
   validation, IST dates), `api.ts` (`must`/`rpc` + friendly errors), `types.ts`.
 - `src/pages/`: Dashboard, AddExpenses (`/expenses/new`, one or several rows in one insert; helpers in `lib/expenseRows.ts`),
   ExpenseForm (edit/history, split editor for the Owner), Settlement, `settings/Activity` (audit log, pages by `seq`; helpers in `lib/activity.ts`), Login (password only, no email features),
   Welcome (join via stored/pasted invite link, or create household), Join (`/join/:token`), `settings/` (Access, Categories, Activity, Profile).
+- `src/lib/receipt.ts` (`shrinkImage` to ~1600px JPEG, `receiptDate`, `rowsFromScan`, `mergeRows`) + `components/ReceiptScanner.tsx`
+  (top of Add expenses; camera button on touch devices). `src/lib/functions.ts` = `functionError` for Edge Function errors.
 - `src/lib/split.ts` (split draft/validation/description) + `components/SplitEditor.tsx`; `components/charts.tsx`
   (tappable donut with budget bars, `BarChart` with `cap` for one outlier day). Dashboard filters live in `Dashboard`;
   a document click outside `[data-keeps-filter]` clears them. Hover styles sit in `@media (hover: hover)` (sticky on touch).
@@ -55,7 +65,8 @@ Supabase (anon key + RLS). There is no app server. Business rules live in Postgr
 - Real backend: `.env` from `.env.example`, then `npm run dev` (port 5174). Supabase "Confirm email" must be OFF.
 - Offline: `npm run fake-supabase` + `npm run dev:fake` (uses `.env.fake`). Seed users are in the fake server file.
 - The fake server supports only the PostgREST features the app uses (eq/gte/lt/is filters, order, limit/offset, one-level
-  embed, insert/update/delete, rpc) plus a canned `/functions/v1/ai-insight` (`FAKE_AI=off` mimics "not set up"). Extend it if you add new query shapes.
+  embed, insert/update/delete, rpc) plus canned `/functions/v1/ai-insight` and `/functions/v1/receipt-scan` (real grouping code on a canned reading; `FAKE_AI=off`
+  mimics "not set up", `FAKE_SCAN=fail` an unreadable receipt). Extend it if you add new query shapes.
 
 ## Product decisions (from the user, 2026-11-18)
 - The Owner (the user) is the only admin: invite links, roles, removal, categories, close/reopen are Owner-only.
@@ -75,9 +86,12 @@ Supabase (anon key + RLS). There is no app server. Business rules live in Postgr
 - (2026-12-03) Interim settlements: record a payment during the month; it comes off what's still owed.
 - (2026-12-01) By person analysis; tap a selection again or anywhere outside the charts to clear it.
 - (2026-11-20) AI Insight: anyone in the household, 5/day/household. The user chose **no paid API for now**: the
-  function is built but needs `ANTHROPIC_API_KEY` + deploy (README "AI Insight"); until then the card says it's off.
-  Locality is fixed to Velachery, Chennai (`LOCALITY` in insight.ts). Model `claude-opus-5-5`, effort low,
-  web search max 3, server-side fallback "default".
+  function is built but off until the Owner adds the AI secrets + deploys (README "AI features"); until then the card says so.
+  Locality is fixed to Velachery, Chennai (`LOCALITY` in insight.ts).
+- (2026-12-06) **AI runs on OpenRouter free models, not Claude** (user's choice: free API). AI Insight moved too; it lost live
+  web search, so the card says figures are rough estimates. Read a receipt: photo (camera) or up to 4 screenshots → one row per
+  category, items in the note, payer = signed-in person (changeable), nothing saved until they tap Save. Images are never stored.
+  20 scans/day/household, Owner + Members. Needs `AI_API_KEY` + `AI_MODEL` (image-capable free model) and both functions deployed.
 
 ## Status (2026-11-18)
 - Verified offline: 55 SQL scenario tests, 45 unit tests, build, and a browser walkthrough on the fake backend

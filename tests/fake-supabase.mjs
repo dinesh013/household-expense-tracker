@@ -10,6 +10,7 @@ import { fileURLToPath } from 'node:url';
 import { PGlite } from '@electric-sql/pglite';
 // Shared with the real Edge Function (Node strips the TypeScript types).
 import { dataRange, summarise, validateInsight } from '../supabase/functions/ai-insight/insight.ts';
+import { checkImages, groupRows, ScanError, validateScan } from '../supabase/functions/receipt-scan/receipt.ts';
 
 const PORT = Number(process.env.FAKE_SUPABASE_PORT || 54329);
 const SEED_PASSWORD = 'local-demo-only';
@@ -235,10 +236,10 @@ async function rest(req, user, url, body) {
   return { status: 200, json: rows };
 }
 
-// ---------- Edge Function stand-in: same contract as supabase/functions/ai-insight, canned text instead of Claude ----------
-// FAKE_AI=off makes it answer like a project without ANTHROPIC_API_KEY.
+// ---------- Edge Function stand-ins: same contracts as supabase/functions/*, canned answers instead of the AI ----------
+// FAKE_AI=off makes them answer like a project without the AI_API_KEY / AI_MODEL secrets.
 async function aiInsight(user, body) {
-  if (process.env.FAKE_AI === 'off') return { status: 503, json: { code: 'not_configured', message: "AI Insight isn't switched on yet. The Owner needs to add an Anthropic API key." } };
+  if (process.env.FAKE_AI === 'off') return { status: 503, json: { code: 'not_configured', message: "AI Insight isn't switched on yet. The Owner needs to add the AI key." } };
   if (!user) return { status: 401, json: { code: 'auth', message: 'Please sign in again.' } };
   const { household_id: hid, year, month } = body ?? {};
   const ym = { year: Number(year), month: Number(month) };
@@ -267,10 +268,51 @@ async function aiInsight(user, body) {
       headline: `${top.name} is running about 20% above a typical Velachery household (offline sample).`,
       tips: ['Set a weekly cap and check it every Sunday.', 'Buy staples in bulk at the local market.'],
       funny: `At this rate, the ${top.name.toLowerCase()} shop in Velachery will name a counter after you.`,
-      benchmark_note: 'Offline sample text: the real function looks up current Chennai figures.',
-    }, [{ title: 'Sample source', url: 'https://example.com/chennai-household-costs' }]);
+      benchmark_note: 'Typical 2-person Chennai grocery spend ~₹8,000/month (offline sample, rough estimate)',
+    });
     await db.query('select public.complete_ai_insight($1, $2, null)', [id, JSON.stringify(content)]);
     return { status: 200, json: { id, content } };
+  });
+}
+
+// The real grouping code on a canned reading. FAKE_SCAN=fail answers like a model that found nothing.
+async function receiptScan(user, body) {
+  if (process.env.FAKE_AI === 'off') return { status: 503, json: { code: 'not_configured', message: "Receipt reading isn't switched on yet. The Owner needs to add the AI key." } };
+  if (!user) return { status: 401, json: { code: 'auth', message: 'Please sign in again.' } };
+  const hid = body?.household_id;
+  try { checkImages(body?.images); } catch (e) { return { status: 400, json: { code: 'bad_request', message: e instanceof ScanError ? e.message : 'Invalid request.' } }; }
+  return asUser(user, async () => {
+    let id;
+    try {
+      id = (await db.query('select public.claim_receipt_scan($1) as id', [hid])).rows[0].id;
+    } catch (e) {
+      const limit = /receipt scans/.test(e.message);
+      return { status: limit ? 429 : 403, json: { code: limit ? 'limit' : 'forbidden', message: limit ? e.message : 'Only the Owner and Members can add expenses.' } };
+    }
+    await new Promise((r) => setTimeout(r, 800)); // feel of a real call
+    if (process.env.FAKE_SCAN === 'fail') {
+      const message = "Couldn't find any items with prices. Try a clearer photo, or a screenshot of the order details.";
+      await db.query('select public.complete_receipt_scan($1, null, $2)', [id, message]);
+      return { status: 502, json: { code: 'failed', message } };
+    }
+    const yesterday = new Date(Date.now() + 5.5 * 3600e3 - 86400e3).toISOString().slice(0, 10);
+    const scan = validateScan({
+      merchant: 'Zepto', date: yesterday, total_paid: 611,
+      items: [
+        { name: 'Amul Taaza Milk 1L x2', amount: 136, category: 'Groceries' },
+        { name: 'Brown Bread', amount: 45, category: 'Groceries' },
+        { name: 'Eggs 12 pack', amount: 96, category: 'Groceries' },
+        { name: 'Onion 1kg', amount: 42, category: 'Groceries' },
+        { name: 'Surf Excel 1kg', amount: 140, category: 'Household Supplies' },
+        { name: 'Vim Bar x3', amount: 60, category: 'Household Supplies' },
+        { name: 'Dairy Milk Silk', amount: 95, category: 'Snacks' },
+      ],
+      adjustments: [{ label: 'Delivery fee', amount: 25 }, { label: 'Handling fee', amount: 12 }, { label: 'Coupon', amount: -40 }],
+    });
+    const cats = (await db.query('select id, name from public.categories where household_id = $1 order by sort_order', [hid])).rows;
+    const result = groupRows(scan, cats);
+    await db.query('select public.complete_receipt_scan($1, $2, null)', [id, result.item_count]);
+    return { status: 200, json: result };
   });
 }
 
@@ -322,6 +364,7 @@ http.createServer((req, res) => {
       if (url.pathname.startsWith('/auth/v1/')) out = await auth(req, url, body);
       else if (url.pathname.startsWith('/rest/v1/')) out = await rest(req, userFromAuth(req), url, body);
       else if (url.pathname === '/functions/v1/ai-insight') out = await aiInsight(userFromAuth(req), body);
+      else if (url.pathname === '/functions/v1/receipt-scan') out = await receiptScan(userFromAuth(req), body);
       else out = { status: 404, json: { message: 'not found' } };
     } catch (e) {
       const status = e.status || (e.code === '42501' ? 403 : 400);

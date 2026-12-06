@@ -4,7 +4,8 @@ import { checkSplit, EQUAL_SPLIT, type SplitDraft, type SplitPayload } from './s
 /** Most rows one save can hold. Keeps the screen manageable on a phone. */
 export const MAX_ROWS = 20;
 
-export interface Row extends ExpenseInput { key: number; split: SplitDraft }
+/** fromReceipt: filled in by "Read a receipt", so the card shows where it came from. */
+export interface Row extends ExpenseInput { key: number; split: SplitDraft; fromReceipt?: boolean }
 export type RowErrors = Partial<Record<keyof ExpenseInput | 'split', string>>;
 
 let nextKey = 1;

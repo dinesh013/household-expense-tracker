@@ -1,8 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type Anthropic from '@anthropic-ai/sdk';
 import {
-  collectSources, dataRange, generateInsight, InsightError, requestParams, summarise, validateInsight,
-  type InsightInput,
+  dataRange, generateInsight, InsightError, SYSTEM_PROMPT, summarise, validateInsight, type InsightInput,
 } from '../supabase/functions/ai-insight/insight.ts';
 
 const cats = [{ id: 'g', name: 'Groceries' }, { id: 'r', name: 'Rent' }, { id: 'd', name: 'Dining & Takeaway' }];
@@ -11,8 +9,7 @@ const good = {
   tips: ['Buy veggies at Velachery market', 'Plan meals weekly'], funny: 'Your fridge eats better than most of Velachery.',
   benchmark_note: 'Typical 2-person Chennai grocery spend ~₹8,000/month (2025)',
 };
-const msg = (stop: string, content: unknown[]) => ({ stop_reason: stop, content }) as unknown as Anthropic.Beta.BetaMessage;
-const input = { categories: [] } as unknown as InsightInput;
+const input = { categories: [{ name: 'Groceries', this_month: 9000, avg_previous_months: 7000 }] } as unknown as InsightInput;
 
 describe('AI insight data', () => {
   it('loads the 3 months before plus the chosen month', () => {
@@ -53,50 +50,23 @@ describe('AI insight output', () => {
     expect(validateInsight('nope')).toBeNull();
   });
 
-  it('keeps only https sources from successful searches, at most 3', () => {
-    const s = collectSources([
-      { type: 'web_search_tool_result', content: { type: 'web_search_tool_result_error', error_code: 'max_uses_exceeded' } },
-      { type: 'web_search_tool_result', content: [
-        { url: 'javascript:alert(1)', title: 'bad' }, { url: 'http://plain.example', title: 'http' },
-        { url: 'https://a.example/x', title: 'A' }, { url: 'https://a.example/x', title: 'dup' },
-        { url: 'https://b.example', title: '' }, { url: 'https://c.example', title: 'C' }, { url: 'https://d.example', title: 'D' },
-      ] },
-    ]);
-    expect(s).toEqual([{ url: 'https://a.example/x', title: 'A' }, { url: 'https://b.example', title: 'b.example' }, { url: 'https://c.example', title: 'C' }]);
-  });
-
-  it('asks for web search near Chennai and the submit tool, with refusal fallback on', () => {
-    const p = requestParams();
-    expect(p.model).toBe('claude-opus-5-5');
-    expect(p.fallbacks).toBe('default');
-    expect(JSON.stringify(p.tools)).toContain('"city":"Chennai"');
-    expect(p.tools?.map((t) => t.name)).toEqual(['web_search', 'submit_insight']);
+  it('tells the model it has no web access and must answer in JSON', () => {
+    expect(SYSTEM_PROMPT).toMatch(/no internet access/);
+    expect(SYSTEM_PROMPT).toMatch(/ONLY a JSON object/);
   });
 });
 
 describe('AI insight conversation', () => {
-  it('continues a paused web search, then returns the submitted insight with sources', async () => {
-    const calls: number[] = [];
-    const replies = [
-      msg('pause_turn', [{ type: 'web_search_tool_result', content: [{ url: 'https://stats.example', title: 'Chennai costs' }] }]),
-      msg('tool_use', [{ type: 'tool_use', id: 't1', name: 'submit_insight', input: good }]),
-    ];
-    const out = await generateInsight(async (p) => { calls.push(p.messages.length); return replies.shift()!; }, input);
-    expect(calls).toEqual([1, 2]); // the paused assistant turn was sent back
-    expect(out.sources).toEqual([{ url: 'https://stats.example', title: 'Chennai costs' }]);
-    expect(out.category).toBe('Groceries');
+  it('sends the prompt and data, and returns the checked insight with no sources', async () => {
+    const seen: string[] = [];
+    const out = await generateInsight(async (system, user) => { seen.push(system, user); return good; }, input);
+    expect(seen[0]).toBe(SYSTEM_PROMPT);
+    expect(seen[1]).toContain('"this_month": 9000');
+    expect(out).toEqual({ ...good, sources: [] });
   });
 
-  it('nudges once if it ends without the tool, then gives up', async () => {
-    let n = 0;
-    await expect(generateInsight(async () => { n++; return msg('end_turn', [{ type: 'text', text: 'hi' }]); }, input))
-      .rejects.toBeInstanceOf(InsightError);
-    expect(n).toBe(2);
-  });
-
-  it('a refusal or a bad insight becomes a friendly error', async () => {
-    await expect(generateInsight(async () => msg('refusal', []), input)).rejects.toThrow(/couldn't write/);
-    await expect(generateInsight(async () => msg('tool_use', [{ type: 'tool_use', id: 't', name: 'submit_insight', input: { category: 'x' } }]), input))
-      .rejects.toThrow(/incomplete/);
+  it('an incomplete answer or an invented category becomes a friendly error', async () => {
+    await expect(generateInsight(async () => ({ category: 'Groceries' }), input)).rejects.toThrow(/incomplete/);
+    await expect(generateInsight(async () => ({ ...good, category: 'Yachts' }), input)).rejects.toBeInstanceOf(InsightError);
   });
 });
