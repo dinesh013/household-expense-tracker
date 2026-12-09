@@ -5,7 +5,7 @@ import { errorText, must } from '../lib/api';
 import { activePayers, useApp } from '../lib/session';
 import { compareMonths, currentMonth, formatPaise, istToday, monthKey, type ExpenseInput } from '../lib/format';
 import { blankRow, freshDefaults, isBlank, MAX_ROWS, rowsTotalPaise, validateRows, type Row, type RowErrors } from '../lib/expenseRows';
-import { mergeRows, receiptDate, rowsFromScan } from '../lib/receipt';
+import { mergeRows, rowsFromScan } from '../lib/receipt';
 import type { ScanResult } from '../lib/types';
 import type { SplitDraft } from '../lib/split';
 import { SplitEditor } from '../components/SplitEditor';
@@ -77,9 +77,8 @@ export default function AddExpenses() {
 
   /** Rows suggested by "Read a receipt" replace untouched rows; anything typed in already stays. */
   function addScanned(result: ScanResult) {
-    const when = receiptDate(result.date, today, start);
-    const fresh = rowsFromScan(result, { ...freshDefaults(categories, today, profile?.id, payers.map((m) => m.user_id)), date: when.date }, categories.map((c) => c.id));
-    const merged = mergeRows(rows, fresh, isBlank);
+    const read = rowsFromScan(result, fresh(), categories.map((c) => c.id), start);
+    const merged = mergeRows(rows, read.rows, isBlank);
     setRows(merged.rows);
     setErrors(merged.rows.map(() => ({})));
     setError(null);
@@ -90,8 +89,9 @@ export default function AddExpenses() {
         + 'Nothing is saved yet: check each one, change who paid if needed, then tap Save.',
       warnings: [
         ...result.warnings,
-        ...(when.note ? [when.note] : []),
-        ...(merged.dropped ? [`Only ${n - merged.dropped} of the ${n} fitted (${MAX_ROWS} expenses per save). Save these, then read the receipt again for the rest.`] : []),
+        ...read.notes,
+        ...(merged.repeated ? [`${merged.repeated} of these ${merged.repeated === 1 ? 'was' : 'were'} already in the form from an earlier read, so ${merged.repeated === 1 ? 'it wasn\'t' : 'they weren\'t'} added again.`] : []),
+        ...(merged.dropped ? [`Only ${n - merged.repeated - merged.dropped} of the ${n} fitted (${MAX_ROWS} expenses per save). Save these, then read the receipt again for the rest.`] : []),
       ],
     });
     // Take the person to the first suggested row.

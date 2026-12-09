@@ -7,18 +7,44 @@
 //                Receipt reading needs a model that accepts images.
 //   AI_BASE_URL  optional, default https://openrouter.ai/api/v1 (any OpenAI-compatible /chat/completions API works).
 //   APP_URL      optional, sent as HTTP-Referer so the provider shows which app made the call.
+//
+// Receipt reading can use its own provider/model (e.g. a free vision model elsewhere while AI Insight stays on
+// OpenRouter): RECEIPT_AI_API_KEY, RECEIPT_AI_MODEL, RECEIPT_AI_BASE_URL. Each one unset falls back to the AI_* value,
+// except that a different provider (RECEIPT_AI_BASE_URL) never gets the shared key or model: it needs its own.
 
 export const DEFAULT_BASE_URL = 'https://openrouter.ai/api/v1';
 
-export interface AiConfig { baseUrl: string; apiKey: string; models: string[]; appUrl?: string }
+/** Secret names to point the Owner at when the key or model is wrong. */
+export interface SecretNames { key: string; model: string }
+const SHARED_NAMES: SecretNames = { key: 'AI_API_KEY', model: 'AI_MODEL' };
 
-/** Reads the secrets; null when the Owner hasn't set them up yet. */
-export function aiConfig(get: (key: string) => string | undefined): AiConfig | null {
-  const apiKey = get('AI_API_KEY')?.trim();
-  const models = (get('AI_MODEL') ?? '').split(',').map((m) => m.trim()).filter(Boolean);
+export interface AiConfig { baseUrl: string; apiKey: string; models: string[]; appUrl?: string; names?: SecretNames }
+
+/**
+ * Reads the secrets; null when the Owner hasn't set them up yet. With a prefix (e.g. 'RECEIPT'), the prefixed
+ * secrets win and the shared AI_* ones fill the gaps, but only for the same provider: the shared key is never
+ * sent to a different base URL.
+ */
+export function aiConfig(get: (key: string) => string | undefined, prefix?: string): AiConfig | null {
+  const val = (k: string) => get(k)?.trim() || undefined;
+  const url = (v: string | undefined) => (v || DEFAULT_BASE_URL).replace(/\/+$/, '');
+  const list = (v: string | undefined) => (v ?? '').split(',').map((m) => m.trim()).filter(Boolean);
+  const p = prefix ? `${prefix}_` : '';
+
+  const sharedUrl = url(val('AI_BASE_URL'));
+  const ownUrl = p ? val(`${p}AI_BASE_URL`) : undefined;
+  const baseUrl = ownUrl ? url(ownUrl) : sharedUrl;
+  const sameProvider = baseUrl === sharedUrl;
+
+  const ownKey = p ? val(`${p}AI_API_KEY`) : undefined;
+  const ownModels = p ? list(val(`${p}AI_MODEL`)) : [];
+  const apiKey = ownKey ?? (sameProvider ? val('AI_API_KEY') : undefined);
+  const models = ownModels.length ? ownModels : sameProvider ? list(val('AI_MODEL')) : [];
   if (!apiKey || models.length === 0) return null;
-  const baseUrl = (get('AI_BASE_URL')?.trim() || DEFAULT_BASE_URL).replace(/\/+$/, '');
-  return { baseUrl, apiKey, models, appUrl: get('APP_URL')?.trim() || undefined };
+  return {
+    baseUrl, apiKey, models, appUrl: val('APP_URL'),
+    names: { key: ownKey ? `${p}AI_API_KEY` : SHARED_NAMES.key, model: ownModels.length ? `${p}AI_MODEL` : SHARED_NAMES.model },
+  };
 }
 
 /** A failure whose message is safe to show to the person who asked. */
@@ -37,12 +63,12 @@ export interface ChatRequest {
 type Fetch = (url: string, init: RequestInit) => Promise<Response>;
 
 /** Plain-English message for an HTTP error from the provider. Details go to the function log only. */
-export function httpErrorText(status: number, detail: string): string {
-  if (status === 401 || status === 403) return 'The AI key was rejected. The Owner needs to check the AI_API_KEY secret.';
+export function httpErrorText(status: number, detail: string, names: SecretNames = SHARED_NAMES): string {
+  if (status === 401 || status === 403) return `The AI key was rejected. The Owner needs to check the ${names.key} secret.`;
   if (status === 402) return 'The AI account has run out of free credit. Try again tomorrow, or the Owner can check the account.';
   if (status === 429) return "The free AI is busy or today's free limit is used up. Try again in a while.";
   if (status === 404 || (status === 400 && /model/i.test(detail))) {
-    return "The AI model isn't available any more. The Owner needs to pick another one in the AI_MODEL secret.";
+    return `The AI model isn't available any more. The Owner needs to pick another one in the ${names.model} secret.`;
   }
   if (status === 413) return 'The images are too large. Try fewer or smaller screenshots.';
   if (status >= 500) return 'The AI service had a problem. Try again shortly.';
@@ -117,7 +143,7 @@ export async function chatJson(cfg: AiConfig, req: ChatRequest, fetchImpl: Fetch
       const status = !res.ok ? res.status : Number(err?.code) || 502;
       const detail = String(err?.message ?? raw).slice(0, 300);
       console.error(`ai: HTTP ${status}`, detail);
-      throw new AiError(httpErrorText(status, detail));
+      throw new AiError(httpErrorText(status, detail, cfg.names));
     }
     const { text, finish } = replyText(json);
     const parsed = parseJsonObject(text);

@@ -201,6 +201,7 @@ export interface ScanResult {
   total_paid_paise: number | null;
   rows_total_paise: number;
   item_count: number;
-  rows: { category_id: string; amount: string; description: string; note: string; items: number }[];
+  /** date: this row's own date (a chat can have several), else null and the receipt's date applies. */
+  rows: { category_id: string; date?: string | null; amount: string; description: string; note: string; items: number }[];
   warnings: string[];
 }

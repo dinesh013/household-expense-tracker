@@ -23,12 +23,16 @@ Supabase (anon key + RLS). There is no app server. Business rules live in Postgr
   - `0011` (`20261206074001_receipt_scans`, first one applied by the migrator) `receipt_scans` usage log +
     `claim_receipt_scan` (Owner/Member, 20/day/household IST) / `complete_receipt_scan` / `receipt_scans_used_today`.
 - `supabase/functions/_shared/chat.ts`: one OpenAI-compatible chat client (plain fetch, OpenRouter by default) used by both
-  functions: `aiConfig` (secrets `AI_API_KEY`, `AI_MODEL` = comma-separated fallbacks, optional `AI_BASE_URL`, `APP_URL`),
+  functions: `aiConfig(get, prefix?)` (secrets `AI_API_KEY`, `AI_MODEL` = comma-separated fallbacks, optional `AI_BASE_URL`, `APP_URL`;
+  receipt-scan passes prefix `RECEIPT` so `RECEIPT_AI_*` override per secret, but a different base URL never inherits the shared
+  key or model; `names` makes error messages point at the right secret),
   `chatJson` (JSON mode, tolerant parse of fenced/`<think>` replies, one retry, `AiError` with friendly messages).
 - `supabase/functions/ai-insight/`: Edge Function (Deno). `index.ts` = IO; `insight.ts` = pure logic (prompt, validation)
   shared with `tests/insight.test.ts` and the fake server. No web search: figures are the model's rough estimates.
 - `supabase/functions/receipt-scan/`: `index.ts` = IO (claim → AI → complete); `receipt.ts` = pure logic: prompt, `validateScan`,
-  `groupRows` (one row per category, fees/discounts spread exactly, whole rupees when they're whole, total-mismatch warning),
+  `groupRows` (one row per category **and date**: items may carry their own date for chats; fees/discounts spread exactly, whole
+  rupees when they're whole, total-mismatch warning), `realDate` (ISO or day-first DD/MM/YYYY), dedupe of identical lines with a
+  warning, total lines dropped / GST lines moved to fees, `describe` ≤60 chars (3 short names). The prompt gets today's IST date.
   `checkImages` (1–4 JPEG/PNG/WebP data URLs). Shared with `tests/receipt.test.ts` and the fake server. Functions are typechecked
   via `tsconfig.functions.json`; Deno resolves imports via each `deno.json`.
 - `src/lib/`: `supabase.ts` client, `session.tsx` (auth + household context: `useApp()`), `useMonth.ts`
@@ -66,7 +70,7 @@ Supabase (anon key + RLS). There is no app server. Business rules live in Postgr
 - Offline: `npm run fake-supabase` + `npm run dev:fake` (uses `.env.fake`). Seed users are in the fake server file.
 - The fake server supports only the PostgREST features the app uses (eq/gte/lt/is filters, order, limit/offset, one-level
   embed, insert/update/delete, rpc) plus canned `/functions/v1/ai-insight` and `/functions/v1/receipt-scan` (real grouping code on a canned reading; `FAKE_AI=off`
-  mimics "not set up", `FAKE_SCAN=fail` an unreadable receipt). Extend it if you add new query shapes.
+  mimics "not set up", `FAKE_SCAN=fail` an unreadable receipt, `FAKE_SCAN=chat` a WhatsApp chat over several days). Extend it if you add new query shapes.
 
 ## Product decisions (from the user, 2026-11-18)
 - The Owner (the user) is the only admin: invite links, roles, removal, categories, close/reopen are Owner-only.
@@ -92,6 +96,10 @@ Supabase (anon key + RLS). There is no app server. Business rules live in Postgr
   web search, so the card says figures are rough estimates. Read a receipt: photo (camera) or up to 4 screenshots → one row per
   category, items in the note, payer = signed-in person (changeable), nothing saved until they tap Save. Images are never stored.
   20 scans/day/household, Owner + Members. Needs `AI_API_KEY` + `AI_MODEL` (image-capable free model) and both functions deployed.
+- (2026-12-09) Live on **Groq `qwen/qwen3.8-27b`** for both features (`AI_BASE_URL` = Groq). User feedback fixed: chat screenshots
+  got today's date (model wasn't told today; now per-item dates), PDF invoices duplicated lines (dedupe + prompt), descriptions too long.
+- (2026-12-07) User found no free image-capable model on OpenRouter, so receipts can use their own provider/model via
+  `RECEIPT_AI_API_KEY` / `RECEIPT_AI_MODEL` / `RECEIPT_AI_BASE_URL` (e.g. Gemini AI Studio or Groq) while Insight stays on OpenRouter.
 
 ## Status (2026-11-18)
 - Verified offline: 55 SQL scenario tests, 45 unit tests, build, and a browser walkthrough on the fake backend

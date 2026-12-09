@@ -275,7 +275,8 @@ async function aiInsight(user, body) {
   });
 }
 
-// The real grouping code on a canned reading. FAKE_SCAN=fail answers like a model that found nothing.
+// The real grouping code on a canned reading. FAKE_SCAN=fail answers like a model that found nothing;
+// FAKE_SCAN=chat reads a WhatsApp-style chat over several days.
 async function receiptScan(user, body) {
   if (process.env.FAKE_AI === 'off') return { status: 503, json: { code: 'not_configured', message: "Receipt reading isn't switched on yet. The Owner needs to add the AI key." } };
   if (!user) return { status: 401, json: { code: 'auth', message: 'Please sign in again.' } };
@@ -296,7 +297,20 @@ async function receiptScan(user, body) {
       return { status: 502, json: { code: 'failed', message } };
     }
     const yesterday = new Date(Date.now() + 5.5 * 3600e3 - 86400e3).toISOString().slice(0, 10);
-    const scan = validateScan({
+    const daysAgo = (n) => new Date(Date.now() + 5.5 * 3600e3 - n * 86400e3).toISOString().slice(0, 10);
+    const [y, m, d] = daysAgo(1).split('-');
+    // FAKE_SCAN=chat: a WhatsApp group over several days, dates in mixed formats, one payment quoted twice.
+    const scan = process.env.FAKE_SCAN === 'chat' ? validateScan({
+      merchant: null, date: null, total_paid: null,
+      items: [
+        { name: 'Vegetables', amount: 450, category: 'Groceries', date: daysAgo(3) },
+        { name: 'Phenyl and mop', amount: 220, category: 'Household Supplies', date: daysAgo(3) },
+        { name: 'Milk', amount: 60, category: 'Groceries', date: `${d}/${m}/${y}` },
+        { name: 'milk', amount: 60, category: 'Groceries', date: `${d}/${m}/${y}` },
+        { name: 'Biryani dinner', amount: 640, category: 'Dining', date: daysAgo(0) },
+      ],
+      adjustments: [],
+    }) : validateScan({
       merchant: 'Zepto', date: yesterday, total_paid: 611,
       items: [
         { name: 'Amul Taaza Milk 1L x2', amount: 136, category: 'Groceries' },

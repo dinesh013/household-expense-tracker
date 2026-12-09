@@ -2,7 +2,7 @@
 // Runs with the caller's own login (their JWT), so RLS decides which categories it sees.
 // Nothing is saved here except a usage record: the person reviews the rows and saves them as normal expenses.
 // The images are sent to the AI once and never stored.
-// Needs the secrets AI_API_KEY and AI_MODEL (an image-capable model; see _shared/chat.ts).
+// Needs an image-capable model: RECEIPT_AI_* secrets if set, else the shared AI_API_KEY / AI_MODEL (see _shared/chat.ts).
 import { createClient } from '@supabase/supabase-js';
 import { AiError, aiConfig, chatJson } from '../_shared/chat.ts';
 import { checkImages, scanReceipt, ScanError } from './receipt.ts';
@@ -23,7 +23,7 @@ Deno.serve(async (req) => {
   if (req.method === 'OPTIONS') return new Response(null, { status: 204, headers: CORS });
   if (req.method !== 'POST') return fail(405, 'method', 'Use POST.');
 
-  const ai = aiConfig((k) => Deno.env.get(k));
+  const ai = aiConfig((k) => Deno.env.get(k), 'RECEIPT');
   if (!ai) return fail(503, 'not_configured', "Receipt reading isn't switched on yet. The Owner needs to add the AI key.");
 
   const auth = req.headers.get('Authorization');

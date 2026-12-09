@@ -45,24 +45,39 @@ export function receiptDate(date: string | null, today: string, start: string): 
   return { date, note: null };
 }
 
-/** Form rows for a scan: amount, description, category and note from the receipt; payer and split as usual. */
-export function rowsFromScan(result: ScanResult, defaults: RowDefaults, categoryIds: string[]): Row[] {
-  return result.rows.map((r) => ({
-    ...blankRow({ ...defaults, categoryId: categoryIds.includes(r.category_id) ? r.category_id : defaults.categoryId }),
-    amount: r.amount,
-    description: r.description,
-    note: r.note,
-    fromReceipt: true,
-  }));
+/**
+ * Form rows for a scan: amount, description, category, note and date from the receipt; payer and split as usual.
+ * Each row takes its own date (chats) or the receipt's, if usable; `notes` says why any date was replaced by today.
+ */
+export function rowsFromScan(result: ScanResult, defaults: RowDefaults, categoryIds: string[], start = ''): { rows: Row[]; notes: string[] } {
+  const notes = new Set<string>();
+  const rows = result.rows.map((r) => {
+    const when = receiptDate(r.date ?? result.date, defaults.date, start);
+    if (when.note) notes.add(when.note);
+    return {
+      ...blankRow({ ...defaults, date: when.date, categoryId: categoryIds.includes(r.category_id) ? r.category_id : defaults.categoryId }),
+      amount: r.amount,
+      description: r.description,
+      note: r.note,
+      fromReceipt: true,
+    };
+  });
+  return { rows, notes: [...notes] };
 }
+
+/** Same expense as far as a repeated read is concerned. */
+const sameExpense = (a: Row, b: Row) =>
+  a.categoryId === b.categoryId && a.date === b.date && a.description === b.description && Number(a.amount) === Number(b.amount);
 
 /**
  * Adds scanned rows to the form: rows nobody typed into are replaced, filled ones are kept.
- * Returns how many scanned rows didn't fit under MAX_ROWS.
+ * A row already in the form (the same receipt read again) isn't added twice.
+ * Returns how many were skipped as repeats and how many didn't fit under MAX_ROWS.
  */
-export function mergeRows(current: Row[], scanned: Row[], isBlank: (r: Row) => boolean): { rows: Row[]; dropped: number } {
+export function mergeRows(current: Row[], scanned: Row[], isBlank: (r: Row) => boolean): { rows: Row[]; dropped: number; repeated: number } {
   const kept = current.filter((r) => !isBlank(r));
+  const fresh = scanned.filter((s) => !kept.some((k) => sameExpense(k, s)));
   const room = Math.max(0, MAX_ROWS - kept.length);
-  const rows = [...kept, ...scanned.slice(0, room)];
-  return { rows: rows.length ? rows : current, dropped: Math.max(0, scanned.length - room) };
+  const rows = [...kept, ...fresh.slice(0, room)];
+  return { rows: rows.length ? rows : current, dropped: Math.max(0, fresh.length - room), repeated: scanned.length - fresh.length };
 }

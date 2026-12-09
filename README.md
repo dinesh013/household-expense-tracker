@@ -161,6 +161,12 @@ then they say *"isn't switched on yet"* and everything else works as normal.
   warns if that doesn't match the total on the receipt. The rows land in the form, paid by whoever is adding,
   dated from the receipt. **Nothing is saved until the person checks the rows and taps Save**, so they can
   change the payer, split, category or amounts first.
+  - Works on invoices (PDF screenshots), order screenshots, payment screenshots and **chat screenshots** (e.g. a WhatsApp
+    group where people post what they paid). Chats get one row per category **and day**, each dated from the chat's
+    "Today" / "Yesterday" / date headers (the AI is told today's date in India).
+  - A line read twice (overlapping screenshots, an invoice's tax table) counts once, with a note saying so. Reading the
+    same receipt again doesn't add its rows twice. Descriptions stay short (up to three product names); the full
+    item list is in the note.
   - Owners and Members only, up to **20 scans a day per household**. Failed scans don't count.
   - Images are shrunk in the browser (about 1600px JPEG), sent to the AI once, and **never stored**. Only a usage
     record (who, when, how many items) is kept, for the daily limit.
@@ -190,6 +196,26 @@ To switch them on:
    npx supabase functions deploy receipt-scan --project-ref <your-project-ref>
    ```
    The project ref is the `xxxx` in `https://xxxx.supabase.co`. Never put the API key in `.env`, Vercel or the frontend.
+
+**No free model on OpenRouter that reads images?** Receipt reading can use its own provider and model while AI
+Insight stays on the OpenRouter free text model. Add any of these secrets; each one you leave out falls back to the
+`AI_*` value above:
+
+- `RECEIPT_AI_MODEL`: a model that reads images (comma-separated fallbacks, like `AI_MODEL`).
+- `RECEIPT_AI_BASE_URL`: another OpenAI-compatible service, for example Google AI Studio
+  (`https://generativelanguage.googleapis.com/v1beta/openai`) or Groq (`https://api.groq.com/openai/v1`).
+- `RECEIPT_AI_API_KEY`: that service's key.
+
+When `RECEIPT_AI_BASE_URL` points at a different service, `RECEIPT_AI_API_KEY` and `RECEIPT_AI_MODEL` are both
+required: the OpenRouter key and model are never sent there. Redeploy `receipt-scan` after changing secrets if the new
+values don't take effect. Check that service's own free-tier limits and data policy (some free tiers may use what you
+send to improve their models).
+
+To list OpenRouter's free models that accept images today:
+
+```bash
+curl -s https://openrouter.ai/api/v1/models | python3 -c "import json,sys; [print(m['id']) for m in json.load(sys.stdin)['data'] if m.get('pricing',{}).get('prompt')=='0' and 'image' in m.get('architecture',{}).get('input_modalities',[])]"
+```
 
 **Free-tier limits and privacy (check OpenRouter's current terms):** free models have a small daily request cap per
 OpenRouter account (about 50 a day without credit at the time of writing), shared by both features. When it runs

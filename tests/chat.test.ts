@@ -11,8 +11,34 @@ describe('AI config', () => {
     expect(aiConfig(() => undefined)).toBeNull();
     expect(aiConfig((k) => ({ AI_API_KEY: 'k' } as Record<string, string>)[k])).toBeNull();
     expect(aiConfig((k) => ({ AI_API_KEY: 'k', AI_MODEL: ' a:free , b:free ,', AI_BASE_URL: 'https://x.example/v1/' } as Record<string, string>)[k]))
-      .toEqual({ apiKey: 'k', models: ['a:free', 'b:free'], baseUrl: 'https://x.example/v1', appUrl: undefined });
+      .toEqual({ apiKey: 'k', models: ['a:free', 'b:free'], baseUrl: 'https://x.example/v1', appUrl: undefined, names: { key: 'AI_API_KEY', model: 'AI_MODEL' } });
     expect(aiConfig((k) => ({ AI_API_KEY: 'k', AI_MODEL: 'a' } as Record<string, string>)[k])?.baseUrl).toBe(DEFAULT_BASE_URL);
+  });
+
+  const env = (vars: Record<string, string>) => (k: string) => vars[k];
+  const shared = { AI_API_KEY: 'shared-key', AI_MODEL: 'text:free' };
+
+  it('receipts use the shared settings when no RECEIPT_AI_* secret is set', () => {
+    expect(aiConfig(env(shared), 'RECEIPT')).toMatchObject({ apiKey: 'shared-key', models: ['text:free'], baseUrl: DEFAULT_BASE_URL, names: { key: 'AI_API_KEY', model: 'AI_MODEL' } });
+  });
+
+  it('a receipt model on the same provider reuses the shared key', () => {
+    const c = aiConfig(env({ ...shared, RECEIPT_AI_MODEL: 'vision:free' }), 'RECEIPT');
+    expect(c).toMatchObject({ apiKey: 'shared-key', models: ['vision:free'], baseUrl: DEFAULT_BASE_URL, names: { key: 'AI_API_KEY', model: 'RECEIPT_AI_MODEL' } });
+    // AI Insight (no prefix) is untouched.
+    expect(aiConfig(env({ ...shared, RECEIPT_AI_MODEL: 'vision:free' }))?.models).toEqual(['text:free']);
+  });
+
+  it('a different receipt provider needs its own key and model: the shared ones are never sent there', () => {
+    const other = { ...shared, RECEIPT_AI_BASE_URL: 'https://other.example/v1/' };
+    expect(aiConfig(env(other), 'RECEIPT')).toBeNull();
+    expect(aiConfig(env({ ...other, RECEIPT_AI_API_KEY: 'other-key' }), 'RECEIPT')).toBeNull();
+    expect(aiConfig(env({ ...other, RECEIPT_AI_MODEL: 'vision' }), 'RECEIPT')).toBeNull();
+    expect(aiConfig(env({ ...other, RECEIPT_AI_API_KEY: 'other-key', RECEIPT_AI_MODEL: 'vision' }), 'RECEIPT'))
+      .toMatchObject({ apiKey: 'other-key', models: ['vision'], baseUrl: 'https://other.example/v1', names: { key: 'RECEIPT_AI_API_KEY', model: 'RECEIPT_AI_MODEL' } });
+    // Receipts can run on their own even with no shared AI_* secrets at all.
+    expect(aiConfig(env({ RECEIPT_AI_BASE_URL: 'https://other.example/v1', RECEIPT_AI_API_KEY: 'k', RECEIPT_AI_MODEL: 'v' }), 'RECEIPT')?.apiKey).toBe('k');
+    expect(aiConfig(env({ RECEIPT_AI_BASE_URL: 'https://other.example/v1', RECEIPT_AI_API_KEY: 'k', RECEIPT_AI_MODEL: 'v' }))).toBeNull();
   });
 });
 
@@ -31,6 +57,9 @@ describe('reading the reply', () => {
     expect(httpErrorText(404, 'x')).toMatch(/AI_MODEL/);
     expect(httpErrorText(400, 'model foo is not a valid model ID')).toMatch(/AI_MODEL/);
     expect(httpErrorText(503, 'x')).toMatch(/Try again shortly/);
+    const names = { key: 'RECEIPT_AI_API_KEY', model: 'RECEIPT_AI_MODEL' };
+    expect(httpErrorText(401, 'x', names)).toMatch(/RECEIPT_AI_API_KEY/);
+    expect(httpErrorText(404, 'x', names)).toMatch(/RECEIPT_AI_MODEL/);
   });
 });
 

@@ -6,3 +6,6 @@ dist
 .env.*.local
 .vercel
 *.log
+
+# Supabase CLI local state (linked project, version check)
+supabase/.temp/
